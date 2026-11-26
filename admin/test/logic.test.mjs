@@ -719,3 +719,32 @@ describe("Thêm vào câu gợi ý (spec câu gợi ý, bước 3)", () => {
     expect(checkSuggestion("Cấu hình con dấu!", "con-dau", kb)).toMatchObject({ same: true, others: [] });
   });
 });
+describe("Thống kê: lọc khoảng ngày", () => {
+  const { defaultStatsRange, daysInRange, statsDayLabel, STATS_MAX_DAYS } = logic;
+
+  it("mặc định: ngày 1 tháng hiện tại → hôm nay, theo giờ Việt Nam", () => {
+    expect(defaultStatsRange(new Date("2026-11-26T03:00:00Z"))).toEqual({ from: "2026-11-01", to: "2026-11-26" });
+    // 30/11 17:30 UTC = 01/12 00:30 giờ Việt Nam
+    expect(defaultStatsRange(new Date("2026-11-30T17:30:00Z"))).toEqual({ from: "2026-12-01", to: "2026-12-01" });
+  });
+
+  it("liệt kê đủ ngày, gồm hai đầu, qua tháng và năm", () => {
+    expect(daysInRange("2026-11-01", "2026-11-03")).toEqual({ days: ["2026-11-01", "2026-11-02", "2026-11-03"] });
+    expect(daysInRange("2026-11-26", "2026-11-26")).toEqual({ days: ["2026-11-26"] });
+    expect(daysInRange("2026-12-31", "2027-01-01").days).toEqual(["2026-12-31", "2027-01-01"]);
+    expect(daysInRange("2028-02-28", "2028-03-01").days).toHaveLength(3);
+  });
+
+  it("báo lỗi khi thiếu ngày, ngày sai, đảo ngược, quá dài", () => {
+    expect(daysInRange("", "2026-11-26").error).toMatch(/Chọn đủ/);
+    expect(daysInRange("2026-02-30", "2026-03-01").error).toMatch(/Chọn đủ/);
+    expect(daysInRange("2026-11-26", "2026-11-01").error).toMatch(/trước hoặc trùng/);
+    expect(daysInRange("2025-01-01", "2026-11-26").error).toContain(`${STATS_MAX_DAYS} ngày`);
+    expect(daysInRange("2025-11-26", "2026-11-26").days).toHaveLength(STATS_MAX_DAYS);
+  });
+
+  it("nhãn ngày", () => {
+    expect(statsDayLabel("2026-11-05", false)).toBe("05/11");
+    expect(statsDayLabel("2026-11-05", true)).toBe("05/11/2026");
+  });
+});
