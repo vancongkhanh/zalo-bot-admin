@@ -4,6 +4,10 @@ import { defineSecret } from "firebase-functions/params";
 export const ZALO_BOT_TOKEN = defineSecret("ZALO_BOT_TOKEN");
 export const ZALO_WEBHOOK_SECRET = defineSecret("ZALO_WEBHOOK_SECRET");
 export const ANTHROPIC_API_KEY = defineSecret("ANTHROPIC_API_KEY");
+/** Khóa Google AI Studio (Gemini API), dùng khi `config/main.ai_provider` = "gemini". */
+export const GEMINI_API_KEY = defineSecret("GEMINI_API_KEY");
+
+export type AiProvider = "anthropic" | "gemini";
 /**
  * OA-0 (zaloOaWebhook): hai khóa ứng viên để thử chữ ký. Phải tồn tại trong Secret Manager
  * khi deploy hàm này; chưa có khóa thật thì đặt giá trị `none` (hàm coi là "skipped").
@@ -22,6 +26,12 @@ export interface BotConfig {
   // Bước C
   aiEnabled: boolean;
   aiModel: string;
+  /** Nhà cung cấp AI cho bot và nút gợi ý cách hỏi. */
+  aiProvider: AiProvider;
+  /** Model khi aiProvider = "gemini". */
+  geminiModel: string;
+  /** Dự phòng: AI lỗi hoặc hết hạn mức thì thử so khớp chữ với các cách hỏi (chỉ câu chữ). */
+  textMatchEnabled: boolean;
   confidenceThreshold: number;
   monthlyAiCallLimit: number;
   handoffMessage: string;
@@ -52,6 +62,9 @@ export const DEFAULT_CONFIG: BotConfig = {
   logRawBody: true,
   aiEnabled: false,
   aiModel: "claude-haiku-5-5",
+  aiProvider: "anthropic",
+  geminiModel: "gemini-flash-lite-latest",
+  textMatchEnabled: true,
   confidenceThreshold: 0.7,
   monthlyAiCallLimit: 6000,
   handoffMessage: "Câu hỏi của anh/chị đã được ghi nhận, chuyên viên sẽ hỗ trợ sớm.",
@@ -68,6 +81,7 @@ export const DEFAULT_CONFIG: BotConfig = {
 /** Giới hạn an toàn cho các trường bước C (hàm có timeout 60 giây). */
 export const AI_TIMEOUT_RANGE = { min: 1000, max: 50000 } as const;
 export const MODEL_PATTERN = /^claude-[a-z0-9-]{1,60}$/;
+export const GEMINI_MODEL_PATTERN = /^gemini-[a-z0-9.-]{1,60}$/;
 export const MAX_HANDOFF_CHARS = 1000;
 /** Bước E: số ảnh gửi mỗi câu trả lời, và số ảnh tối đa của một mục. */
 export const MAX_IMAGES_PER_ITEM = 10;
@@ -136,6 +150,18 @@ export function parseConfig(raw: Record<string, unknown> | undefined): {
   } else if (raw.ai_model !== undefined) {
     warnings.push("ai_model không hợp lệ");
   }
+
+  if (raw.ai_provider === "anthropic" || raw.ai_provider === "gemini") config.aiProvider = raw.ai_provider;
+  else if (raw.ai_provider !== undefined) warnings.push('ai_provider phải là "anthropic" hoặc "gemini"');
+
+  if (typeof raw.gemini_model === "string" && GEMINI_MODEL_PATTERN.test(raw.gemini_model.trim())) {
+    config.geminiModel = raw.gemini_model.trim();
+  } else if (raw.gemini_model !== undefined) {
+    warnings.push("gemini_model không hợp lệ");
+  }
+
+  if (typeof raw.text_match_enabled === "boolean") config.textMatchEnabled = raw.text_match_enabled;
+  else if (raw.text_match_enabled !== undefined) warnings.push("text_match_enabled không phải boolean");
 
   const threshold = raw.confidence_threshold;
   if (typeof threshold === "number" && Number.isFinite(threshold) && threshold >= 0 && threshold <= 1) {

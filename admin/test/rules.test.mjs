@@ -555,4 +555,15 @@ describe("thêm câu gợi ý, bước 2: kb_suggestion_log chỉ admin đọc; 
     await assertFails(updateDoc(ref, { suggestion_warn_confidence: "0.85", ...stamp }));
     await assertFails(updateDoc(doc(outsider(), "config", "main"), { suggestion_warn_confidence: 0.5, ...stamp }));
   });
+
+  it("Cài đặt ghi được ai_provider (anthropic/gemini) và text_match_enabled; từ chối giá trị khác, không cho sửa gemini_model", async () => {
+    const ref = doc(admin(), "config", "main");
+    const stamp = { updated_at: serverTimestamp(), updated_by: ADMIN.email };
+    await assertSucceeds(updateDoc(ref, { ai_provider: "gemini", text_match_enabled: true, ...stamp }));
+    await assertSucceeds(updateDoc(ref, { ai_provider: "anthropic", text_match_enabled: false, ...stamp }));
+    await assertFails(updateDoc(ref, { ai_provider: "openai", ...stamp }));
+    await assertFails(updateDoc(ref, { text_match_enabled: "yes", ...stamp }));
+    await assertFails(updateDoc(ref, { gemini_model: "gemini-x", ...stamp }));
+    await assertFails(updateDoc(doc(outsider(), "config", "main"), { ai_provider: "gemini", ...stamp }));
+  });
 });

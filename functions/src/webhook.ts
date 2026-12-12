@@ -4,7 +4,8 @@
  * Hàm `handleWebhook` không phụ thuộc trực tiếp vào Firebase: store, client Zalo,
  * logger và đồng hồ được truyền vào, để kiểm thử đơn vị được.
  */
-import { BotConfig, QUOTA_WARNING_RATIO, dayKey, monthKey } from "./config";
+import { AiProvider, BotConfig, QUOTA_WARNING_RATIO, dayKey, monthKey } from "./config";
+import { matchByText, TextMatch } from "./textMatch";
 import { buildAnswerText, clusterKey, KbItem, planImages, sampleText, unansweredId } from "./kb";
 import { stripMention } from "./mention";
 import { SECRET_HEADER, headerValue, safeEqual } from "./security";
@@ -36,7 +37,7 @@ export interface WebhookDeps {
   /** Tạo client khi cần gửi tin (tránh đọc token nếu không gửi). */
   getZaloClient: () => ZaloClient;
   /** Tạo client Anthropic khi cần gọi AI (bước C). */
-  getAiClient?: () => AiClient;
+  getAiClient?: (provider: AiProvider) => AiClient;
   /** Bước F: tải ảnh người dùng gửi (mặc định: fetchImage thật). */
   fetchImage?: (url: string) => Promise<FetchedImage>;
   logger: Logger;
@@ -373,10 +374,30 @@ interface Decision {
   reason: HandoffReason | null;
   selection: Selection | null;
   imageInfo?: ImageInfo;
+  /** AI đã được gọi mà lỗi (kể cả khi so khớp chữ trả lời thay). */
+  aiFailed?: boolean;
+  /** Trả lời bằng so khớp chữ, không qua AI. */
+  textMatch?: TextMatch;
 }
 
-/** Quyết định trả lời hay chuyển ca (mục 4.2 bước 4-8; bước F mục 3). */
+/**
+ * Quyết định trả lời hay chuyển ca (mục 4.2 bước 4-8; bước F mục 3).
+ * Dự phòng khi AI lỗi hoặc hết hạn mức (chỉ câu chữ): câu gần như trùng một cách hỏi của mục đã duyệt
+ * thì trả lời bằng mục đó; không thì giữ nguyên quyết định chuyển ca.
+ */
 async function decide(input: AiFlowInput): Promise<Decision> {
+  const { deps, config, question } = input;
+  const d = await decideAi(input);
+  if (input.image || !config.textMatchEnabled || (d.reason !== "ai_error" && d.reason !== "ai_quota")) return d;
+  const items = await deps.store.getApprovedItems();
+  const m = matchByText(question, items);
+  const item = m ? items.find((i) => i.slug === m.slug) : undefined;
+  if (!m || !item) return d;
+  deps.logger.info("Trả lời bằng so khớp chữ", { message_id: input.messageId, slug: m.slug, score: m.score, after: d.reason });
+  return { ...d, item, reason: null, textMatch: m };
+}
+
+async function decideAi(input: AiFlowInput): Promise<Decision> {
   const { deps, config, question, month } = input;
   const aiCalls = await deps.store.getMonthlyAiCalls(month);
   if (input.image) {
@@ -400,7 +421,13 @@ async function decide(input: AiFlowInput): Promise<Decision> {
     if (!deps.getAiClient) deps.logger.error("Thiếu client AI");
     return { item: null, reason: items.length === 0 ? "no_match" : "ai_error", selection: null };
   }
-  const aiOpts = { client: deps.getAiClient(), model: config.aiModel, timeoutMs: config.aiTimeoutMs, now: input.now };
+  const provider = config.aiProvider;
+  const aiOpts = {
+    client: deps.getAiClient(provider),
+    model: provider === "gemini" ? config.geminiModel : config.aiModel,
+    timeoutMs: config.aiTimeoutMs,
+    now: input.now,
+  };
 
   let selection: Selection;
   let imageInfo: ImageInfo | undefined;
@@ -434,10 +461,11 @@ async function decide(input: AiFlowInput): Promise<Decision> {
     inputTokens: selection.inputTokens,
     outputTokens: selection.outputTokens,
     ...(input.image ? { image: true } : {}),
+    provider,
   });
   if (!selection.ok) {
-    deps.logger.error("Lỗi gọi AI", { message_id: input.messageId, error: selection.error, ai_ms: selection.ms });
-    return { item: null, reason: "ai_error", selection, imageInfo };
+    deps.logger.error("Lỗi gọi AI", { message_id: input.messageId, provider, error: selection.error, ai_ms: selection.ms });
+    return { item: null, reason: "ai_error", selection, imageInfo, aiFailed: true };
   }
   if (!selection.slug) return { item: null, reason: "no_match", selection, imageInfo };
   if (selection.confidence < config.confidenceThreshold) {
@@ -458,7 +486,7 @@ async function answerWithAi(input: AiFlowInput): Promise<void> {
   const { deps, config, messageId, chatId, question, month, sent, now } = input;
   const { store, logger } = deps;
   const isImage = !!input.image;
-  const { item, reason, selection, imageInfo } = await decide(input);
+  const { item, reason, selection, imageInfo, aiFailed, textMatch } = await decide(input);
   const okSel = selection?.ok ? selection : null;
 
   // Bước E: ảnh của mục (chỉ mục approved, AI không chọn ảnh).
@@ -526,10 +554,11 @@ async function answerWithAi(input: AiFlowInput): Promise<void> {
   const outcome = item ? "answered" : "handoff";
   await store.recordDailyStat(dayKey(new Date(now())), {
     outcome,
-    aiError: reason === "ai_error",
+    aiError: reason === "ai_error" || !!aiFailed,
     slug: item && result.ok ? item.slug : null,
     ...(imagesSent > 0 ? { photosSent: imagesSent } : {}),
     ...(isImage ? { image: true } : {}),
+    ...(textMatch ? { textMatch: true } : {}),
   });
   if (item && result.ok) await store.recordHit(item.slug);
   if (!item && reason) {
@@ -568,6 +597,8 @@ async function answerWithAi(input: AiFlowInput): Promise<void> {
     ...(okSel ? { ai_understanding: okSel.understanding, nearest_slug: okSel.nearestSlug } : {}),
     reason,
     ai_ms: selection?.ms ?? null,
+    ai_provider: selection ? config.aiProvider : null,
+    ...(textMatch ? { match_source: "text" as const, text_match_score: textMatch.score } : {}),
     send_ok: result.ok,
     ...(images.length > 0
       ? { images_sent: imagesSent, image_errors: imageErrors, images_as_links: imagesAsLinks }

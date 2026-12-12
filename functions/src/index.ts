@@ -5,7 +5,9 @@ import { setGlobalOptions } from "firebase-functions/v2";
 import { HttpsError, onCall, onRequest } from "firebase-functions/v2/https";
 import Anthropic from "@anthropic-ai/sdk";
 import {
+  AiProvider,
   ANTHROPIC_API_KEY,
+  GEMINI_API_KEY,
   monthKey,
   ZALO_APP_SECRET_KEY,
   ZALO_BOT_TOKEN,
@@ -18,6 +20,8 @@ import { FxRate, handleFxRate } from "./fxRate";
 import { FirestoreReplyRepo } from "./replyStore";
 import { createOaHandler } from "./oaWebhook";
 import { FirestoreStore } from "./store";
+import { createGeminiClient } from "./gemini";
+import type { AiClient } from "./selector";
 import { handleSuggest } from "./suggest";
 import { handleAddSuggestion } from "./suggestion";
 import { FirestoreSuggestionRepo } from "./suggestionStore";
@@ -29,6 +33,13 @@ initializeApp();
 
 let store: FirestoreStore | undefined;
 let ai: Anthropic | undefined;
+let gemini: AiClient | undefined;
+
+/** Client AI theo `config/main.ai_provider`. Không thử lại: thời gian chờ do ai_timeout_ms quyết định. */
+function aiClient(provider: AiProvider): AiClient {
+  if (provider === "gemini") return (gemini ??= createGeminiClient(GEMINI_API_KEY.value()));
+  return (ai ??= new Anthropic({ apiKey: ANTHROPIC_API_KEY.value(), maxRetries: 0 }));
+}
 
 const logger: Logger = {
   info: (m, d) => (d ? fnLogger.info(m, d) : fnLogger.info(m)),
@@ -54,7 +65,7 @@ export const zaloWebhook = onRequest(
   {
     invoker: "public",
     timeoutSeconds: 60,
-    secrets: [ZALO_BOT_TOKEN, ZALO_WEBHOOK_SECRET, ANTHROPIC_API_KEY],
+    secrets: [ZALO_BOT_TOKEN, ZALO_WEBHOOK_SECRET, ANTHROPIC_API_KEY, GEMINI_API_KEY],
   },
   async (req, res) => {
     store ??= new FirestoreStore(getFirestore());
@@ -68,8 +79,7 @@ export const zaloWebhook = onRequest(
         webhookSecret: ZALO_WEBHOOK_SECRET.value(),
         store,
         getZaloClient: () => createZaloClient({ token: ZALO_BOT_TOKEN.value() }),
-        // Không thử lại: thời gian chờ do ai_timeout_ms quyết định.
-        getAiClient: () => (ai ??= new Anthropic({ apiKey: ANTHROPIC_API_KEY.value(), maxRetries: 0 })),
+        getAiClient: aiClient,
         logger,
       },
     );
@@ -82,16 +92,21 @@ export const zaloWebhook = onRequest(
  * Gợi ý không gửi cho người dùng Zalo. Bộ đếm riêng: usage/{tháng}.suggest_*.
  */
 export const suggestQuestions = onCall(
-  { secrets: [ANTHROPIC_API_KEY], timeoutSeconds: 60, maxInstances: 2 },
+  { secrets: [ANTHROPIC_API_KEY, GEMINI_API_KEY], timeoutSeconds: 60, maxInstances: 2 },
   async (request) => {
     store ??= new FirestoreStore(getFirestore());
     const db = getFirestore();
     const r = await handleSuggest(request.auth?.uid, request.data, {
       isAdmin: async (uid) => (await db.collection("admins").doc(uid).get()).exists,
-      getClient: () => (ai ??= new Anthropic({ apiKey: ANTHROPIC_API_KEY.value(), maxRetries: 0 })),
       getModel: async () => {
         const { config } = await (store as FirestoreStore).getConfig();
-        return { model: config.aiModel, timeoutMs: Math.max(config.aiTimeoutMs, 20000) };
+        const gem = config.aiProvider === "gemini";
+        return {
+          client: aiClient(config.aiProvider),
+          model: gem ? config.geminiModel : config.aiModel,
+          timeoutMs: Math.max(config.aiTimeoutMs, 20000),
+          provider: config.aiProvider,
+        };
       },
       recordUsage: async (call) => {
         await db.collection("usage").doc(monthKey(new Date())).set(
@@ -100,6 +115,13 @@ export const suggestQuestions = onCall(
             suggest_errors: FieldValue.increment(call.ok ? 0 : 1),
             suggest_input_tokens: FieldValue.increment(call.inputTokens),
             suggest_output_tokens: FieldValue.increment(call.outputTokens),
+            ...(call.provider === "gemini"
+              ? {
+                  suggest_gemini_calls: FieldValue.increment(1),
+                  suggest_gemini_input_tokens: FieldValue.increment(call.inputTokens),
+                  suggest_gemini_output_tokens: FieldValue.increment(call.outputTokens),
+                }
+              : {}),
             updated_at: FieldValue.serverTimestamp(),
           },
           { merge: true },

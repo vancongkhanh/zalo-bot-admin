@@ -180,6 +180,11 @@ const BOT_DEFAULTS = {
   monthly_message_limit: 3000,
   monthly_ai_call_limit: 6000,
   ai_model: "claude-haiku-5-5",
+  // Nhà cung cấp AI: "anthropic" (Claude, trả phí) hoặc "gemini" (Google AI Studio, gói miễn phí).
+  ai_provider: "anthropic",
+  gemini_model: "gemini-flash-lite-latest",
+  // AI lỗi hoặc hết hạn mức: thử so khớp chữ với các cách hỏi.
+  text_match_enabled: true,
   max_images_per_answer: 4,
   // Bước F: đọc ảnh người dùng gửi.
   image_ai_enabled: false,
@@ -551,6 +556,8 @@ function settingsFromConfig(raw) {
   const ids = Array.isArray(r.allowed_chat_ids) ? r.allowed_chat_ids.filter((x) => typeof x === "string") : [];
   return {
     ai_enabled: typeof r.ai_enabled === "boolean" ? r.ai_enabled : BOT_DEFAULTS.ai_enabled,
+    ai_provider: r.ai_provider === "gemini" || r.ai_provider === "anthropic" ? r.ai_provider : BOT_DEFAULTS.ai_provider,
+    text_match_enabled: typeof r.text_match_enabled === "boolean" ? r.text_match_enabled : BOT_DEFAULTS.text_match_enabled,
     reply_enabled: typeof r.reply_enabled === "boolean" ? r.reply_enabled : BOT_DEFAULTS.reply_enabled,
     confidence_threshold: String(
       typeof r.confidence_threshold === "number" ? r.confidence_threshold : BOT_DEFAULTS.confidence_threshold,
@@ -640,10 +647,14 @@ function validateSettings(f) {
     if (label) labels[id] = label;
   }
   if (ids.length > 50) errors.push("Tối đa 50 nhóm");
+  const provider = f.ai_provider ?? BOT_DEFAULTS.ai_provider;
+  if (provider !== "anthropic" && provider !== "gemini") errors.push("Nhà cung cấp AI không hợp lệ");
   if (errors.length) return { data: null, errors };
   return {
     data: {
       ai_enabled: !!f.ai_enabled,
+      ai_provider: provider,
+      text_match_enabled: !!(f.text_match_enabled ?? BOT_DEFAULTS.text_match_enabled),
       reply_enabled: !!f.reply_enabled,
       confidence_threshold: threshold,
       handoff_message: handoff,
@@ -718,13 +729,13 @@ function statsDayLabel(day, withYear) {
 function summarizeStats(docs, days) {
   const byId = new Map(docs.map((d) => [d.id, d.data ?? {}]));
   const num = (v) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
-  const totals = { questions: 0, answered: 0, handoff: 0, ai_errors: 0, image_questions: 0 };
+  const totals = { questions: 0, answered: 0, handoff: 0, ai_errors: 0, image_questions: 0, text_matched: 0 };
   const hits = new Map();
   const rows = days.map((day) => {
     const d = byId.get(day) ?? {};
     const row = {
       day, questions: num(d.questions), answered: num(d.answered), handoff: num(d.handoff), ai_errors: num(d.ai_errors),
-      image_questions: num(d.image_questions),
+      image_questions: num(d.image_questions), text_matched: num(d.text_matched),
     };
     for (const k of Object.keys(totals)) totals[k] += row[k];
     for (const [slug, v] of Object.entries(d.item_hits ?? {})) hits.set(slug, (hits.get(slug) ?? 0) + num(v));
@@ -795,6 +806,20 @@ function estimateCost(model, inputTokens, outputTokens) {
   const p = PRICES[model];
   if (!p) return null;
   return ((inputTokens || 0) * p.input + (outputTokens || 0) * p.output) / 1e6;
+}
+
+/**
+ * Token tính tiền Claude trong tháng: ai_* gồm cả lượt Gemini (gói miễn phí), nên trừ gemini_* ra.
+ * @returns {{input: number, output: number, geminiCalls: number}}
+ */
+function claudeTokens(usage) {
+  const u = usage ?? {};
+  const n = (v) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
+  return {
+    input: Math.max(0, n(u.ai_input_tokens) - n(u.gemini_input_tokens)),
+    output: Math.max(0, n(u.ai_output_tokens) - n(u.gemini_output_tokens)),
+    geminiCalls: n(u.gemini_calls),
+  };
 }
 
 function ratio(a, b) {
@@ -1245,6 +1270,17 @@ function confidenceLabel(c) {
     return { short: `độ tin cậy ${v}, dưới ngưỡng`, long: `${v}: dưới ngưỡng nên bot không trả lời` };
   }
   return { short: `độ tin cậy ${v}`, long: v };
+}
+
+/** Dòng "Cách chọn mục" ở thẻ Lịch sử: so khớp chữ hoặc dịch vụ AI đã dùng; tin cũ không có thì null. */
+function matchSourceText(c) {
+  if (c?.match_source === "text") {
+    const s = typeof c.text_match_score === "number" ? `, điểm ${c.text_match_score.toFixed(2)}` : "";
+    return `So khớp chữ với cách hỏi trong kho (AI lỗi hoặc hết lượt${s})`;
+  }
+  if (c?.ai_provider === "gemini") return "AI Gemini";
+  if (c?.ai_provider === "anthropic") return "AI Claude";
+  return null;
 }
 
 /** "Mục gần nhất" chỉ hiện khi khác mục bot đã dùng để trả lời. */
@@ -1936,6 +1972,7 @@ function historyCard(c) {
         meta("Mục gần nhất", nearSlug ? `${nearItem?.title ?? "(mục đã xóa)"} (${nearSlug})` : null),
         meta("Độ tin cậy", conf?.long ?? null),
         meta("Lý do", reasonText),
+        meta("Cách chọn mục", matchSourceText(c)),
         meta("Ảnh gửi kèm", typeof c.images_sent === "number"
           ? `${c.images_sent} ảnh${c.images_as_links ? `, ${c.images_as_links} thành link` : ""}` +
             `${c.image_errors ? `, ${c.image_errors} lỗi` : ""}`
@@ -3090,7 +3127,8 @@ async function renderStats() {
     ? cfg.monthly_image_ai_limit
     : BOT_DEFAULTS.monthly_image_ai_limit;
   const imageCalls = usage.image_ai_calls ?? 0;
-  const cost = estimateCost(model, usage.ai_input_tokens ?? 0, usage.ai_output_tokens ?? 0);
+  const paid = claudeTokens(usage);
+  const cost = estimateCost(model, paid.input, paid.output);
 
   const meter = (a, b) => {
     const r = ratio(a, b);
@@ -3129,6 +3167,8 @@ async function renderStats() {
       tile("Bot tự trả lời", `${fmtNum.format(s.totals.answered)} (${pct(s.autoRate)})`),
       tile("Chuyển ca", fmtNum.format(s.totals.handoff)),
       tile("Lỗi AI", fmtNum.format(s.totals.ai_errors)),
+      tile("Trả lời bằng so khớp chữ", fmtNum.format(s.totals.text_matched ?? 0),
+        h("span", { class: "muted" }, "khi AI lỗi hoặc hết lượt; đã tính trong tự trả lời")),
       tile("Câu hỏi bằng ảnh", fmtNum.format(s.totals.image_questions)),
     ),
     h("p", { class: "muted" },
@@ -3165,6 +3205,9 @@ async function renderStats() {
       tile("Token vào / ra", `${fmtNum.format(usage.ai_input_tokens ?? 0)} / ${fmtNum.format(usage.ai_output_tokens ?? 0)}`),
       tile("Chi phí AI ước tính", cost === null ? "-" : `$${cost.toFixed(3)}`,
         h("div", {}, vndBox(cost), h("span", { class: "muted" }, model))),
+      tile("Lượt gọi Gemini (miễn phí)", fmtNum.format(paid.geminiCalls),
+        h("span", { class: "muted" },
+          `đã tính trong lượt gọi AI, không tính tiền; lỗi: ${fmtNum.format(usage.gemini_errors ?? 0)}`)),
       tile("Lượt đọc ảnh", `${fmtNum.format(imageCalls)} / ${fmtNum.format(imageLimit)}`, meter(imageCalls, imageLimit)),
       tile("Token ảnh vào / ra",
         `${fmtNum.format(usage.image_input_tokens ?? 0)} / ${fmtNum.format(usage.image_output_tokens ?? 0)}`,
@@ -3225,6 +3268,12 @@ async function renderSettings(notice) {
     type: "number", min: 0, max: MAX_IMAGES, step: 1, value: f.max_images_per_answer, style: "max-width:140px",
   });
   maxImages.addEventListener("input", () => (f.max_images_per_answer = maxImages.value));
+  const provider = h("select", { style: "max-width:360px", onchange: (e) => (f.ai_provider = e.target.value) },
+    h("option", { value: "gemini", selected: f.ai_provider === "gemini" }, "Gemini (Google AI Studio, gói miễn phí)"),
+    h("option", { value: "anthropic", selected: f.ai_provider === "anthropic" }, "Claude (Anthropic, trả phí)"));
+  const textMatch = h("input", {
+    type: "checkbox", checked: f.text_match_enabled, onchange: (e) => (f.text_match_enabled = e.target.checked),
+  });
   // Bước F: đọc ảnh người dùng gửi.
   const imageAi = h("input", { type: "checkbox", checked: f.image_ai_enabled, onchange: (e) => (f.image_ai_enabled = e.target.checked) });
   const imageSummary = h("input", {
@@ -3248,8 +3297,13 @@ async function renderSettings(notice) {
     if (data.ai_enabled && !before.ai_enabled) warns.push("Bật AI: bot sẽ trả lời bằng nội dung trong kho đã duyệt.");
     if (!data.ai_enabled && before.ai_enabled) warns.push("Tắt AI: bot quay về trả lời kiểu giai đoạn 1.");
     if (!data.reply_enabled && before.reply_enabled) warns.push("Tắt trả lời: bot sẽ không gửi tin nào.");
+    if (data.ai_provider !== before.ai_provider) {
+      warns.push(data.ai_provider === "gemini"
+        ? "Đổi sang Gemini: câu hỏi và ảnh sẽ gửi cho Google. Ở gói miễn phí Google có thể dùng dữ liệu này để cải thiện sản phẩm. Cần đã đặt secret GEMINI_API_KEY."
+        : "Đổi sang Claude: cần khóa ANTHROPIC_API_KEY còn hạn, có tính phí.");
+    }
     if (data.image_ai_enabled && !before.image_ai_enabled) {
-      warns.push("Bật đọc ảnh: ảnh có gọi tên bot sẽ được gửi cho dịch vụ AI (Anthropic) để đọc; bot không lưu ảnh."
+      warns.push(`Bật đọc ảnh: ảnh có gọi tên bot sẽ được gửi cho dịch vụ AI (${data.ai_provider === "gemini" ? "Google" : "Anthropic"}) để đọc; bot không lưu ảnh.`
         + (data.ai_enabled ? "" : " Cần bật cả ai_enabled thì mới có tác dụng."));
     }
     const removed = before.chats.filter((c) => !data.allowed_chat_ids.includes(c.id));
@@ -3269,6 +3323,11 @@ async function renderSettings(notice) {
     h("div", { class: "card" },
       h("label", { class: "row f" }, reply, "Bot được phép trả lời (reply_enabled)"),
       h("label", { class: "row f" }, ai, "Trả lời bằng kho tri thức qua AI (ai_enabled)"),
+      h("label", { class: "f" }, "Dịch vụ AI",
+        h("span", { class: "hint" }, " ai_provider; dùng cho bot và nút gợi ý cách hỏi")),
+      provider,
+      h("label", { class: "row f" }, textMatch,
+        "Khi AI lỗi hoặc hết lượt: trả lời nếu câu hỏi gần như trùng một cách hỏi trong kho (text_match_enabled; chỉ câu chữ)"),
       h("label", { class: "f" }, "Ngưỡng tin cậy", h("span", { class: "hint" }, " 0-1; dưới ngưỡng thì chuyển ca")),
       threshold,
       h("label", { class: "f" }, "Tin chuyển ca", h("span", { class: "hint" }, " gửi khi bot không trả lời được")),

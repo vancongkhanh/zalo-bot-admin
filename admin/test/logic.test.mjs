@@ -5,7 +5,7 @@ const {
   validateItemForm, buildItemWrite, needsLiveConfirm, mergeQuestions, suggestSlug, itemToForm,
   settingsFromConfig, validateSettings, summarizeStats, lastNDays, monthKey, filterItems, estimateCost,
   parseLinks, approveProblems, BOT_DEFAULTS, validateImages, scaleSize, imageFileProblem, imageSendNote,
-  diffContent, addQuestionsText, suggestPayload, stripImageTag, REASON_LABELS,
+  diffContent, addQuestionsText, suggestPayload, stripImageTag, REASON_LABELS, claudeTokens, matchSourceText,
 } = logic;
 
 const form = (over = {}) => ({
@@ -164,6 +164,8 @@ describe("Cài đặt", () => {
   it("thiếu trường thì dùng mặc định của bot", () => {
     expect(settingsFromConfig({})).toEqual({
       ai_enabled: false,
+      ai_provider: "anthropic",
+      text_match_enabled: true,
       reply_enabled: true,
       confidence_threshold: "0.7",
       handoff_message: BOT_DEFAULTS.handoff_message,
@@ -190,13 +192,34 @@ describe("Cài đặt", () => {
     });
     expect(errors).toEqual([]);
     expect(data).toEqual({
-      ai_enabled: true, reply_enabled: true, confidence_threshold: 0.8, handoff_message: "Chờ nhé",
+      ai_enabled: true, ai_provider: "anthropic", text_match_enabled: true,
+      reply_enabled: true, confidence_threshold: 0.8, handoff_message: "Chờ nhé",
       max_images_per_answer: 4, image_ai_enabled: false, image_summary_enabled: true, image_text_enabled: true,
       monthly_image_ai_limit: 300,
       image_quota_message: BOT_DEFAULTS.image_quota_message,
       suggestion_warn_confidence: 0.85,
       allowed_chat_ids: ["g1", "g2"], chat_labels: { g1: "Nhóm 1" },
     });
+  });
+
+  it("dịch vụ AI và so khớp chữ: đọc, ghi, từ chối giá trị lạ", () => {
+    expect(settingsFromConfig({ ai_provider: "gemini" }).ai_provider).toBe("gemini");
+    expect(settingsFromConfig({ ai_provider: "openai" }).ai_provider).toBe("anthropic");
+    expect(settingsFromConfig({ text_match_enabled: false }).text_match_enabled).toBe(false);
+    const base = { ...settingsFromConfig({}), handoff_message: "ok" };
+    const { data } = validateSettings({ ...base, ai_provider: "gemini", text_match_enabled: false });
+    expect(data.ai_provider).toBe("gemini");
+    expect(data.text_match_enabled).toBe(false);
+    expect(validateSettings({ ...base, ai_provider: "x" }).errors.join()).toContain("Nhà cung cấp AI");
+  });
+
+  it("chi phí Claude không tính token Gemini; dòng Cách chọn mục", () => {
+    expect(claudeTokens({ ai_input_tokens: 1000, ai_output_tokens: 200, gemini_input_tokens: 600, gemini_output_tokens: 50, gemini_calls: 3 }))
+      .toEqual({ input: 400, output: 150, geminiCalls: 3 });
+    expect(claudeTokens({})).toEqual({ input: 0, output: 0, geminiCalls: 0 });
+    expect(matchSourceText({ match_source: "text", text_match_score: 0.9 })).toContain("điểm 0.90");
+    expect(matchSourceText({ ai_provider: "gemini" })).toBe("AI Gemini");
+    expect(matchSourceText({})).toBeNull();
   });
 
   it("ngưỡng cảnh báo khi thêm câu gợi ý: đọc, ghi, từ chối ngoài 0–1", () => {
@@ -266,12 +289,14 @@ describe("Thống kê", () => {
     const s = summarizeStats(
       [
         { id: "2026-11-15", data: { questions: 4, answered: 3, handoff: 1, item_hits: { a: 2, b: 1 } } },
-        { id: "2026-11-17", data: { questions: 2, answered: 1, handoff: 1, ai_errors: 1, image_questions: 1, item_hits: { b: 2 } } },
+        { id: "2026-11-17", data: { questions: 2, answered: 1, handoff: 1, ai_errors: 1, image_questions: 1, text_matched: 1, item_hits: { b: 2 } } },
       ],
       ["2026-11-15", "2026-11-16", "2026-11-17"],
     );
-    expect(s.totals).toEqual({ questions: 6, answered: 4, handoff: 2, ai_errors: 1, image_questions: 1 });
-    expect(s.rows[1]).toEqual({ day: "2026-11-16", questions: 0, answered: 0, handoff: 0, ai_errors: 0, image_questions: 0 });
+    expect(s.totals).toEqual({ questions: 6, answered: 4, handoff: 2, ai_errors: 1, image_questions: 1, text_matched: 1 });
+    expect(s.rows[1]).toEqual({
+      day: "2026-11-16", questions: 0, answered: 0, handoff: 0, ai_errors: 0, image_questions: 0, text_matched: 0,
+    });
     expect(s.topItems).toEqual([{ slug: "b", count: 3 }, { slug: "a", count: 2 }]);
     expect(s.autoRate).toBeCloseTo(4 / 6);
     expect(summarizeStats([], ["2026-11-15"]).autoRate).toBeNull();

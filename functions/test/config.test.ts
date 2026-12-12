@@ -1,6 +1,21 @@
 import { describe, expect, it } from "vitest";
 import { dayKey, DEFAULT_CONFIG, monthKey, parseConfig } from "../src/config";
 
+describe("parseConfig: dịch vụ AI", () => {
+  it("mặc định anthropic, gemini-flash-lite-latest, bật so khớp chữ", () => {
+    const { config } = parseConfig({});
+    expect(config).toMatchObject({ aiProvider: "anthropic", geminiModel: "gemini-flash-lite-latest", textMatchEnabled: true });
+  });
+
+  it("đọc ai_provider, gemini_model, text_match_enabled; giá trị sai thì mặc định kèm cảnh báo", () => {
+    expect(parseConfig({ ai_provider: "gemini", gemini_model: "gemini-3.1-flash-lite", text_match_enabled: false }).config)
+      .toMatchObject({ aiProvider: "gemini", geminiModel: "gemini-3.1-flash-lite", textMatchEnabled: false });
+    const bad = parseConfig({ ai_provider: "openai", gemini_model: "gpt-5", text_match_enabled: "yes" });
+    expect(bad.config).toMatchObject({ aiProvider: "anthropic", geminiModel: "gemini-flash-lite-latest", textMatchEnabled: true });
+    expect(bad.warnings).toHaveLength(3);
+  });
+});
+
 describe("parseConfig", () => {
   it("không có tài liệu → mặc định kèm cảnh báo", () => {
     const { config, warnings } = parseConfig(undefined);

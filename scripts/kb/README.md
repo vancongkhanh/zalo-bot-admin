@@ -30,7 +30,7 @@ Tệp Excel dữ liệu thật đặt trong `input/` (thư mục này không đ�
 | `node kb-list.mjs [--trang-thai=approved]` | Liệt kê |
 | `node check-images.mjs [n]` | Bước E, chỉ đọc: n lần trả lời có ảnh gần nhất (số ảnh gửi, lỗi, `duration_ms`) và bộ đếm tháng |
 | `node eval-import-testset.mjs ../../input/kho.xlsx [--thu]` | Nạp sheet `Bo_thu` vào `eval_testset` |
-| `node eval-run.mjs [--model=haiku\|sonnet] [--nguong=0.7] [--gioi-han=N]` | Chạy bộ thử qua đúng hàm chọn mục của bot (bước C). Không gửi Zalo, không ghi gì vào Firestore. **Tốn phí API** |
+| `node eval-run.mjs [--nha-cung-cap=anthropic\|gemini] [--model=haiku\|sonnet\|<mã model>] [--nguong=0.7] [--gioi-han=N]` | Chạy bộ thử qua đúng hàm chọn mục của bot (bước C). Không gửi Zalo, không ghi gì vào Firestore. Mặc định theo `ai_provider` trong `config/main`. Claude: **tốn phí API**. Gemini: cần biến môi trường `GEMINI_API_KEY`, tốn lượt miễn phí trong ngày (nghỉ 4,5 giây giữa các câu để không vượt hạn mức mỗi phút) |
 | `npm test` | Kiểm thử đơn vị (không cần mạng) |
 
 ## Quy tắc nạp
@@ -56,7 +56,7 @@ Cột `stt`, `cau_hoi_that`, `slug_dung`, `ghi_chu`. Mã tài liệu `t-01`, `t-
 
 1. Build hàm một lần (sau mỗi lần sửa mã hàm): `cd functions` rồi `npm run build`.
 2. Khóa Anthropic cho máy bạn: đăng nhập `ant auth login`, hoặc đặt biến môi trường `ANTHROPIC_API_KEY` trong cửa sổ cmd hiện tại (`set ANTHROPIC_API_KEY=...`, chỉ có hiệu lực trong cửa sổ đó). Không ghi khóa vào tệp trong dự án.
-3. Chạy `node scripts/kb/eval-run.mjs --model=haiku` rồi `--model=sonnet` để so.
+3. Chạy `node scripts/kb/eval-run.mjs --model=haiku` rồi `--model=sonnet` để so. So Gemini: `node scripts/kb/eval-run.mjs --nha-cung-cap=gemini` (đặt `$env:GEMINI_API_KEY` trong PowerShell trước, không ghi khóa vào tệp).
 
 Ngưỡng và model mặc định lấy từ `config/main`. Kết luận: `đúng`, `SAI MỤC`, `chuyển ca đúng`, `chuyển ca thừa`, `TRẢ LỜI SAI KHI KHO KHÔNG CÓ`, `lỗi AI`. Mục mong đợi chưa `approved` được tính như kho không có.
 

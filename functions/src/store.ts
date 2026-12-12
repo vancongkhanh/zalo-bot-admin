@@ -43,6 +43,11 @@ export interface ConversationRecord {
   /** Mục gần nhất AI thấy, kể cả khi chuyển ca. Chỉ để quản trị xem. */
   nearest_slug?: string | null;
   ai_ms?: number | null;
+  /** Nhà cung cấp AI của lượt gọi (`anthropic`/`gemini`). */
+  ai_provider?: string | null;
+  /** "text": trả lời bằng so khớp chữ vì AI lỗi hoặc hết hạn mức; kèm điểm 0-1. */
+  match_source?: "text";
+  text_match_score?: number;
   /** Kết quả gửi khi outcome là answered/handoff mà gửi lỗi. */
   send_ok?: boolean;
   // Bước E (chỉ có khi mục trả lời có ảnh)
@@ -67,6 +72,8 @@ export interface AiCallRecord {
   outputTokens: number;
   /** Bước F: lượt đọc ảnh, tăng thêm các bộ đếm `image_*`. */
   image?: boolean;
+  /** "gemini": tăng thêm các bộ đếm `gemini_*` (gói miễn phí, trang quản trị không tính tiền phần này). */
+  provider?: "anthropic" | "gemini";
 }
 
 export interface DailyStat {
@@ -77,6 +84,8 @@ export interface DailyStat {
   photosSent?: number;
   /** Bước F: câu hỏi bằng ảnh. */
   image?: boolean;
+  /** Trả lời bằng so khớp chữ (AI lỗi hoặc hết hạn mức). */
+  textMatch?: boolean;
 }
 
 export interface UnansweredInput {
@@ -309,6 +318,12 @@ export class FirestoreStore implements Store {
       data.image_input_tokens = FieldValue.increment(call.inputTokens);
       data.image_output_tokens = FieldValue.increment(call.outputTokens);
     }
+    if (call.provider === "gemini") {
+      data.gemini_calls = FieldValue.increment(1);
+      data.gemini_errors = FieldValue.increment(call.ok ? 0 : 1);
+      data.gemini_input_tokens = FieldValue.increment(call.inputTokens);
+      data.gemini_output_tokens = FieldValue.increment(call.outputTokens);
+    }
     await this.db.collection(COLLECTIONS.usage).doc(month).set(data, { merge: true });
   }
 
@@ -334,6 +349,7 @@ export class FirestoreStore implements Store {
     if (stat.aiError) data.ai_errors = FieldValue.increment(1);
     if (stat.photosSent) data.photos_sent = FieldValue.increment(stat.photosSent);
     if (stat.image) data.image_questions = FieldValue.increment(1);
+    if (stat.textMatch) data.text_matched = FieldValue.increment(1);
     if (stat.slug) data.item_hits = { [stat.slug]: FieldValue.increment(1) };
     await this.db.collection(COLLECTIONS.statsDaily).doc(day).set(data, { merge: true });
   }

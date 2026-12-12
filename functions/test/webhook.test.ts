@@ -455,7 +455,7 @@ describe("bước C: ai_enabled = true", () => {
       { day: "2026-11-16", stat: { outcome: "answered", aiError: false, slug: "ky-so" } },
     ]);
     expect(store.unanswered.size).toBe(0);
-    expect(store.aiRecords).toEqual([{ ok: true, inputTokens: 300, outputTokens: 15 }]);
+    expect(store.aiRecords).toEqual([{ ok: true, inputTokens: 300, outputTokens: 15, provider: "anthropic" }]);
     expect(store.usage.get("2026-11")?.messages_sent).toBe(1);
     const rec = store.conversations.get("FAKEMSG00000000000001")!;
     expect(rec).toMatchObject({ outcome: "answered", matched_slug: "ky-so", confidence: 0.93, reason: null, send_ok: true });
@@ -514,9 +514,10 @@ describe("bước C: ai_enabled = true", () => {
     setupAi(async () => {
       throw new Anthropic.APIConnectionTimeoutError();
     });
-    await ask("@Bot TTHC Đảng ký số");
+    // Câu không khớp cách hỏi nào, nên so khớp chữ dự phòng cũng không trả lời.
+    await ask("@Bot TTHC Đảng nộp thuế ở đâu");
     expect(zalo.sendMessage).toHaveBeenCalledWith(GROUP, DEFAULT_CONFIG.handoffMessage);
-    expect(store.aiRecords).toEqual([{ ok: false, inputTokens: 0, outputTokens: 0 }]);
+    expect(store.aiRecords).toEqual([{ ok: false, inputTokens: 0, outputTokens: 0, provider: "anthropic" }]);
     expect(store.daily[0].stat.aiError).toBe(true);
     expect([...store.unanswered.values()][0].reason).toBe("ai_error");
     expect(log.lines.some((l) => l.level === "error" && l.data?.error === "timeout")).toBe(true);
@@ -542,7 +543,7 @@ describe("bước C: ai_enabled = true", () => {
   it("hết hạn mức AI → chuyển ca, không gọi AI (C9)", async () => {
     const create = setupAi(async () => aiReply('{"slug":"ky-so","confidence":0.9}'), { monthlyAiCallLimit: 2 });
     store.aiCalls = 2;
-    await ask("@Bot TTHC Đảng ký số");
+    await ask("@Bot TTHC Đảng nộp thuế ở đâu");
     expect(create).not.toHaveBeenCalled();
     expect(zalo.sendMessage).toHaveBeenCalledWith(GROUP, DEFAULT_CONFIG.handoffMessage);
     expect([...store.unanswered.values()][0].reason).toBe("ai_quota");
@@ -831,7 +832,7 @@ describe("bước F: đọc ảnh người dùng gửi", () => {
     expect(content[0]).toEqual({ type: "image", source: { type: "base64", media_type: "image/png", data: "AAAA" } });
     expect((content[1] as Anthropic.TextBlockParam).text).toContain("<cau_hoi>\nlỗi này là sao\n</cau_hoi>");
     expect(JSON.stringify(req.output_config)).toContain("mo_ta");
-    expect(store.aiRecords).toEqual([{ ok: true, inputTokens: 300, outputTokens: 15, image: true }]);
+    expect(store.aiRecords).toEqual([{ ok: true, inputTokens: 300, outputTokens: 15, image: true, provider: "anthropic" }]);
     expect(store.daily[0].stat).toMatchObject({ outcome: "answered", slug: "ky-so", image: true });
     expect(store.hits).toEqual(["ky-so"]);
     expect(store.conversations.get("FAKEIMG00000000000001")).toMatchObject({
@@ -1082,5 +1083,73 @@ describe("bước G2: lưu photo_url để xem lại", () => {
     setupAi(async () => aiReply('{"slug":"ky-so","confidence":0.92}'));
     await ask("@Bot TTHC Đảng cài ký số");
     expect([...store.conversations.values()][0]).not.toHaveProperty("photo_url");
+  });
+});
+
+// ---------- Gemini và so khớp chữ dự phòng ----------
+
+describe("dịch vụ AI và so khớp chữ dự phòng", () => {
+  it("ai_provider = gemini: lấy client gemini, dùng gemini_model, đếm lượt gemini", async () => {
+    setupAi(async () => aiReply('{"slug":"ky-so","confidence":0.93}'), {
+      aiProvider: "gemini",
+      geminiModel: "gemini-flash-lite-latest",
+    });
+    const create = vi.fn(async () => aiReply('{"slug":"ky-so","confidence":0.93}'));
+    const providers: string[] = [];
+    deps.getAiClient = (p) => {
+      providers.push(p);
+      return { messages: { create } } as unknown as AiClient;
+    };
+    await ask("@Bot TTHC Đảng ký số làm sao");
+    expect(providers).toEqual(["gemini"]);
+    expect((create.mock.calls[0] as unknown[])[0]).toMatchObject({ model: "gemini-flash-lite-latest" });
+    expect(store.aiRecords).toEqual([{ ok: true, inputTokens: 300, outputTokens: 15, provider: "gemini" }]);
+    expect(store.conversations.get("FAKEMSG00000000000001")).toMatchObject({
+      outcome: "answered", matched_slug: "ky-so", ai_provider: "gemini",
+    });
+  });
+
+  it("AI lỗi, câu gần như trùng cách hỏi → trả lời bằng mục đó (so khớp chữ), không ghi unanswered", async () => {
+    setupAi(async () => {
+      throw new Anthropic.APIConnectionTimeoutError();
+    });
+    await ask("@Bot TTHC Đảng Ký số thế nào?");
+    expect(zalo.sendMessage).toHaveBeenCalledWith(GROUP, "Vào mục Ký số, chọn chứng thư.\n\nVideo: https://youtu.be/fake");
+    expect(store.unanswered.size).toBe(0);
+    expect(store.hits).toEqual(["ky-so"]);
+    expect(store.daily[0].stat).toEqual({ outcome: "answered", aiError: true, slug: "ky-so", textMatch: true });
+    expect(store.conversations.get("FAKEMSG00000000000001")).toMatchObject({
+      outcome: "answered", matched_slug: "ky-so", reason: null, match_source: "text", text_match_score: 1,
+      confidence: null,
+    });
+    expect(log.lines.some((l) => l.message === "Trả lời bằng so khớp chữ")).toBe(true);
+  });
+
+  it("hết hạn mức AI, câu trùng cách hỏi → trả lời bằng so khớp chữ, không gọi AI", async () => {
+    const create = setupAi(async () => aiReply('{"slug":"ky-so","confidence":0.9}'), { monthlyAiCallLimit: 2 });
+    store.aiCalls = 2;
+    await ask("@Bot TTHC Đảng ky so the nao");
+    expect(create).not.toHaveBeenCalled();
+    expect(store.conversations.get("FAKEMSG00000000000001")).toMatchObject({ outcome: "answered", match_source: "text" });
+    expect(store.daily[0].stat).toMatchObject({ aiError: false, textMatch: true });
+  });
+
+  it("text_match_enabled = false → vẫn chuyển ca như cũ", async () => {
+    setupAi(
+      async () => {
+        throw new Anthropic.APIConnectionTimeoutError();
+      },
+      { textMatchEnabled: false },
+    );
+    await ask("@Bot TTHC Đảng ký số thế nào");
+    expect(zalo.sendMessage).toHaveBeenCalledWith(GROUP, DEFAULT_CONFIG.handoffMessage);
+    expect([...store.unanswered.values()][0].reason).toBe("ai_error");
+  });
+
+  it("AI trả lời được nhưng chuyển ca (no_match) → không dùng so khớp chữ", async () => {
+    setupAi(async () => aiReply('{"slug":null,"confidence":0.9}'));
+    await ask("@Bot TTHC Đảng ký số thế nào");
+    expect(zalo.sendMessage).toHaveBeenCalledWith(GROUP, DEFAULT_CONFIG.handoffMessage);
+    expect(store.conversations.get("FAKEMSG00000000000001")?.match_source).toBeUndefined();
   });
 });

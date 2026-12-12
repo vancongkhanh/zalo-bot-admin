@@ -132,9 +132,9 @@ export async function suggestQuestions(
 export interface SuggestDeps {
   /** Có tài liệu admins/{uid} không. */
   isAdmin(uid: string): Promise<boolean>;
-  getClient(): AiClient;
-  getModel(): Promise<{ model: string; timeoutMs: number }>;
-  recordUsage(call: { ok: boolean; inputTokens: number; outputTokens: number }): Promise<void>;
+  /** Client và model theo `config/main.ai_provider`. */
+  getModel(): Promise<{ client: AiClient; model: string; timeoutMs: number; provider?: string }>;
+  recordUsage(call: { ok: boolean; inputTokens: number; outputTokens: number; provider?: string }): Promise<void>;
   logger: { warn(m: string, d?: Record<string, unknown>): void; error(m: string, d?: Record<string, unknown>): void };
 }
 
@@ -148,11 +148,11 @@ export async function handleSuggest(uid: string | undefined, data: unknown, deps
   if (!(await deps.isAdmin(uid))) return { ok: false, code: "permission-denied", message: "Tài khoản chưa có quyền quản trị." };
   const input = parseSuggestInput(data);
   if (typeof input === "string") return { ok: false, code: "invalid-argument", message: input };
-  const { model, timeoutMs } = await deps.getModel();
-  const r = await suggestQuestions(input, { client: deps.getClient(), model, timeoutMs });
-  await deps.recordUsage({ ok: r.ok, inputTokens: r.inputTokens, outputTokens: r.outputTokens });
+  const { client, model, timeoutMs, provider } = await deps.getModel();
+  const r = await suggestQuestions(input, { client, model, timeoutMs });
+  await deps.recordUsage({ ok: r.ok, inputTokens: r.inputTokens, outputTokens: r.outputTokens, provider });
   if (!r.ok) {
-    deps.logger.error("Lỗi đề xuất cách hỏi", { error: r.error });
+    deps.logger.error("Lỗi đề xuất cách hỏi", { error: r.error, provider });
     return { ok: false, code: "unavailable", message: "AI chưa đề xuất được, thử lại sau." };
   }
   return { ok: true, questions: r.questions };

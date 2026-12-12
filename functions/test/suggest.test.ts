@@ -20,8 +20,11 @@ function deps(over: Partial<SuggestDeps> = {}, impl = async () => reply('{"quest
   const usage: unknown[] = [];
   const d: SuggestDeps = {
     isAdmin: async (uid) => uid === "admin-1",
-    getClient: () => ({ messages: { create } }) as unknown as AiClient,
-    getModel: async () => ({ model: "claude-haiku-5-5", timeoutMs: 20000 }),
+    getModel: async () => ({
+      client: { messages: { create } } as unknown as AiClient,
+      model: "claude-haiku-5-5",
+      timeoutMs: 20000,
+    }),
     recordUsage: async (c) => void usage.push(c),
     logger: { warn: vi.fn(), error: vi.fn() },
     ...over,

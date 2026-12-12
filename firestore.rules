@@ -168,6 +168,7 @@ service cloud.firestore {
                               'image_ai_enabled', 'monthly_image_ai_limit', 'image_quota_message',
                               'image_summary_enabled', 'image_text_enabled',
                               'suggestion_warn_confidence',
+                              'ai_provider', 'text_match_enabled',
                               'updated_at', 'updated_by'])
         && request.resource.data.updated_at == request.time
         && request.resource.data.updated_by == adminEmail()
@@ -178,6 +179,10 @@ service cloud.firestore {
                 && request.resource.data.confidence_threshold >= 0
                 && request.resource.data.confidence_threshold <= 1))
         // Thêm câu gợi ý: dưới ngưỡng này hộp thoại cảnh báo vàng (mặc định 0.85, trang tự dùng nếu thiếu).
+        // Dịch vụ AI của bot; so khớp chữ dự phòng khi AI lỗi.
+        && (!('ai_provider' in request.resource.data)
+            || request.resource.data.ai_provider in ['anthropic', 'gemini'])
+        && (!('text_match_enabled' in request.resource.data) || request.resource.data.text_match_enabled is bool)
         && (!('suggestion_warn_confidence' in request.resource.data)
             || (request.resource.data.suggestion_warn_confidence is number
                 && request.resource.data.suggestion_warn_confidence >= 0

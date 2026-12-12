@@ -1,9 +1,11 @@
 // Chạy bộ thử eval_testset qua đúng hàm chọn mục của bot. Không gửi tin Zalo,
 // không ghi conversations, stats_daily, usage hay unanswered.
 //
-// Cách dùng: node eval-run.mjs [--model=haiku|sonnet|<mã model>] [--nguong=0.7] [--gioi-han=N]
+// Cách dùng: node eval-run.mjs [--nha-cung-cap=anthropic|gemini] [--model=haiku|sonnet|<mã model>] [--nguong=0.7] [--gioi-han=N]
 //   Cần build hàm trước: cd functions && npm run build
+//   Mặc định dùng ai_provider trong config/main.
 //   Khóa Anthropic: biến môi trường ANTHROPIC_API_KEY hoặc hồ sơ `ant auth login` (không ghi khóa vào tệp).
+//   Khóa Gemini: biến môi trường GEMINI_API_KEY. Gói miễn phí có hạn mức theo phút/ngày: dùng --gioi-han khi thử.
 import { createRequire } from "node:module";
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -22,13 +24,16 @@ const { selectItem } = requireFn("./lib/selector.js");
 const { toKbItem } = requireFn("./lib/kb.js");
 const { parseConfig } = requireFn("./lib/config.js");
 const Anthropic = requireFn("@anthropic-ai/sdk").default;
+const { createGeminiClient } = requireFn("./lib/gemini.js");
 
 await run(async () => {
   const { opts } = parseArgs();
   const db = getDb();
 
   const { config } = parseConfig((await db.collection("config").doc("main").get()).data());
-  const model = resolveModel(opts.model ?? config.aiModel);
+  const provider = opts["nha-cung-cap"] ?? config.aiProvider;
+  if (provider !== "anthropic" && provider !== "gemini") fail("--nha-cung-cap phải là anthropic hoặc gemini");
+  const model = provider === "gemini" ? (opts.model ?? config.geminiModel) : resolveModel(opts.model ?? config.aiModel);
   const threshold = opts.nguong !== undefined ? Number(opts.nguong) : config.confidenceThreshold;
   if (!(threshold >= 0 && threshold <= 1)) fail("--nguong phải từ 0 đến 1");
 
@@ -47,9 +52,15 @@ await run(async () => {
   if (opts["gioi-han"]) tests = tests.slice(0, Number(opts["gioi-han"]));
   if (!tests.length) fail("eval_testset trống. Chạy eval-import-testset trước.");
 
-  console.log(`Model: ${model} | ngưỡng: ${threshold} | ${items.length} mục approved | ${tests.length} câu thử\n`);
+  console.log(`Dịch vụ: ${provider} | Model: ${model} | ngưỡng: ${threshold} | ${items.length} mục approved | ${tests.length} câu thử\n`);
 
-  const client = new Anthropic({ maxRetries: 2 });
+  let client;
+  if (provider === "gemini") {
+    if (!process.env.GEMINI_API_KEY) fail("Thiếu biến môi trường GEMINI_API_KEY.");
+    client = createGeminiClient(process.env.GEMINI_API_KEY);
+  } else {
+    client = new Anthropic({ maxRetries: 2 });
+  }
   const rows = [];
   let inTok = 0;
   let outTok = 0;
@@ -69,6 +80,8 @@ await run(async () => {
       ket_luan: judge(expected, sel, threshold, approved),
     });
     process.stdout.write(".");
+    // Gói miễn phí Gemini giới hạn số lượt mỗi phút (khoảng 15): nghỉ giữa các câu.
+    if (provider === "gemini") await new Promise((r) => setTimeout(r, 4500));
   }
   console.log("\n");
 
@@ -86,7 +99,7 @@ await run(async () => {
   for (const v of Object.values(VERDICTS)) console.log(`  ${v}: ${count(v)}`);
   const sorted = [...ms].sort((a, b) => a - b);
   console.log(`  Thời gian AI: trung vị ${sorted[Math.floor(sorted.length / 2)]} ms, lâu nhất ${sorted.at(-1)} ms`);
-  const cost = estimateCost(model, inTok, outTok);
+  const cost = provider === "gemini" ? 0 : estimateCost(model, inTok, outTok);
   console.log(`  Token: vào ${inTok}, ra ${outTok}`);
   console.log(
     cost === null
