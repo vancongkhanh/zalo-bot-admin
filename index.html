@@ -205,8 +205,9 @@ const MAX_IMAGE_AI_LIMIT = 10000;
 // Danh sách hỗ trợ: giống config.ts và menu.ts của bot.
 const MAX_MENU_INTRO_CHARS = 500;
 const MAX_MENU_SLUGS = 50;
-const MENU_AUTO_MAX = 20;
-const MENU_TITLE_MAX_CHARS = 80;
+const MAX_MENU_ITEMS = 99;
+const MAX_MENU_MESSAGES = 5;
+const MAX_MENU_TEXT = 2000;
 const MENU_TTL_MIN = 1;
 const MENU_TTL_MAX = 120;
 const MENU_REASON_LABELS = {
@@ -716,37 +717,63 @@ function validateSettings(f) {
 }
 
 /**
- * Xem trước danh sách hỗ trợ, cùng cách bot dựng (functions/src/menu.ts, chưa cắt theo 2.000 ký tự).
+ * Xem trước danh sách hỗ trợ: bản chép của buildMenu (functions/src/menu.ts), giữ y hệt cách bot dựng.
+ * Tự động: mọi mục đã duyệt, mới tạo trước, không nhóm. Admin chọn: theo thứ tự chọn, dòng [nhóm] khi nhóm đổi.
+ * Quá 2.000 ký tự thì chia nhiều tin (tối đa MAX_MENU_MESSAGES), số nối tiếp.
  * @param {Map<string, object>} kb  kb_items (slug → dữ liệu); chỉ dùng mục approved.
  */
-function menuPreview(kb, slugs, intro, botName) {
+function menuPreview(kb, slugs, intro, botName, max = MAX_MENU_TEXT) {
+  const createdMs = (d) => (typeof d?.created_at?.toMillis === "function" ? d.created_at.toMillis() : -Infinity);
   const approved = [...kb.entries()]
     .filter(([, d]) => d?.status === "approved" && oneLine(d.title))
-    .map(([slug, d]) => ({ slug, title: oneLine(d.title), topic: oneLine(d.topic ?? "") }));
-  let chosen;
+    .map(([slug, d]) => ({ slug, title: oneLine(d.title), topic: oneLine(d.topic ?? ""), created: createdMs(d) }));
+  let all;
   if (slugs.length) {
     const by = new Map(approved.map((i) => [i.slug, i]));
-    chosen = [...new Set(slugs)].filter((s) => by.has(s)).map((s) => by.get(s)).slice(0, MAX_MENU_SLUGS);
+    all = [...new Set(slugs)].filter((s) => by.has(s)).map((s) => by.get(s));
   } else {
-    chosen = approved
-      .sort((a, b) => a.topic.localeCompare(b.topic, "vi") || a.title.localeCompare(b.title, "vi") || a.slug.localeCompare(b.slug))
-      .slice(0, MENU_AUTO_MAX);
+    all = approved.sort((a, b) =>
+      (b.created - a.created) || a.title.localeCompare(b.title, "vi") || a.slug.localeCompare(b.slug));
   }
-  const lines = [];
-  let topic = null;
-  chosen.forEach((it, i) => {
-    if (it.topic && it.topic !== topic) {
-      if (lines.length) lines.push("");
-      lines.push(`[${it.topic}]`);
-    }
-    topic = it.topic;
-    const t = [...it.title];
-    const title = t.length <= MENU_TITLE_MAX_CHARS ? it.title : `${t.slice(0, MENU_TITLE_MAX_CHARS - 1).join("").trimEnd()}…`;
-    lines.push(`${i + 1}. ${title}`);
-  });
+  const chosen = all.slice(0, MAX_MENU_ITEMS);
+  const grouped = slugs.length > 0;
+  const introText = cleanText(intro);
   const footer = `Nhắn @${botName} kèm số (ví dụ: @${botName} 1) để xem hướng dẫn.`;
-  const text = [cleanText(intro), lines.join("\n"), footer].filter(Boolean).join("\n\n");
-  return { text, slugs: chosen.map((i) => i.slug), length: charLength(text) };
+  const reserve = (first) => (first && introText ? charLength(introText) + 2 : 0) + charLength(footer) + 2;
+  const bodies = [];
+  let lines = [];
+  let topic = null;
+  let count = 0;
+  for (let i = 0; i < chosen.length; i++) {
+    const it = chosen[i];
+    const t = grouped ? it.topic : "";
+    const entry = (fresh) => {
+      const out = [];
+      if (t && (fresh || t !== topic)) {
+        if (!fresh) out.push("");
+        out.push(`[${t}]`);
+      }
+      out.push(`${i + 1}. ${it.title}`);
+      return out;
+    };
+    const fresh = lines.length === 0;
+    const next = [...lines, ...entry(fresh)];
+    if (charLength(next.join("\n")) + reserve(bodies.length === 0) <= max) {
+      lines = next;
+    } else {
+      if (fresh || bodies.length + 1 >= MAX_MENU_MESSAGES) break;
+      bodies.push(lines);
+      lines = entry(true);
+      if (charLength(lines.join("\n")) + reserve(false) > max) break;
+    }
+    topic = t;
+    count = i + 1;
+  }
+  if (lines.length) bodies.push(lines);
+  if (count === 0) return { texts: [], slugs: [], dropped: all.length };
+  const texts = bodies.map((b, k) =>
+    [k === 0 ? introText : "", b.join("\n"), k === bodies.length - 1 ? footer : ""].filter(Boolean).join("\n\n"));
+  return { texts, slugs: chosen.slice(0, count).map((i) => i.slug), dropped: all.length - count };
 }
 
 function dayKey(date, timeZone = TIMEZONE) {
@@ -3391,7 +3418,7 @@ async function renderSettings(notice) {
   });
   menuTtl.addEventListener("input", () => (f.menu_ttl_minutes = menuTtl.value));
   const menuBox = h("div");
-  const menuPreviewBox = h("div", { class: "quote", style: "margin:6px 0 0" });
+  const menuPreviewBox = h("div");
   const menuInfo = h("div", { class: "count" });
   const itemTitle = (slug) => {
     const d = kb.get(slug);
@@ -3401,10 +3428,13 @@ async function renderSettings(notice) {
   };
   const drawMenuPreview = () => {
     const p = menuPreview(kb, f.menu_slugs, f.menu_intro, botName);
-    menuPreviewBox.textContent = p.slugs.length ? p.text : "(Chưa có mục đã duyệt nào: bot sẽ không gửi danh sách.)";
-    menuInfo.textContent = `${p.slugs.length} mục, ${fmtNum.format(p.length)}/2.000 ký tự`
-      + (p.length > 2000 ? ": quá dài, bot sẽ bỏ bớt mục cuối" : "");
-    menuInfo.className = p.length > 2000 ? "count over" : "count";
+    menuPreviewBox.replaceChildren(...(p.slugs.length
+      ? p.texts.map((t, k) => h("div", { class: "quote", style: "margin:6px 0 0" },
+        p.texts.length > 1 ? h("div", { class: "muted" }, `Tin ${k + 1}/${p.texts.length} · ${charLength(t)} ký tự`) : null, t))
+      : [h("div", { class: "quote", style: "margin:6px 0 0" }, "(Chưa có mục đã duyệt nào: bot sẽ không gửi danh sách.)")]));
+    menuInfo.textContent = `${p.slugs.length} mục, ${p.texts.length} tin (mỗi tin tính 1 tin vào hạn mức)`
+      + (p.dropped ? `; bỏ ${p.dropped} mục vì quá ${MAX_MENU_ITEMS} mục hoặc ${MAX_MENU_MESSAGES} tin` : "");
+    menuInfo.className = p.dropped ? "count over" : "count";
   };
   menuIntro.addEventListener("input", () => {
     f.menu_intro = menuIntro.value;
@@ -3430,7 +3460,7 @@ async function renderSettings(notice) {
     };
     const addAll = () => {
       const p = menuPreview(kb, [], f.menu_intro, botName);
-      f.menu_slugs = p.slugs;
+      f.menu_slugs = p.slugs.slice(0, MAX_MENU_SLUGS);
       drawMenu();
     };
     menuBox.replaceChildren(
@@ -3444,7 +3474,7 @@ async function renderSettings(notice) {
             h("button", { class: "btn danger", type: "button", onclick: () => { f.menu_slugs.splice(i, 1); drawMenu(); } }, "Bỏ"),
           ))))
         : h("p", { class: "muted" },
-          `Chưa chọn mục: bot dùng mọi mục đã duyệt (tối đa ${MENU_AUTO_MAX}), xếp theo nhóm rồi tiêu đề.`),
+          "Chưa chọn mục: bot dùng mọi mục đã duyệt, mục mới tạo lên trước, không chia nhóm."),
       h("div", { class: "row", style: "gap:6px" }, picker,
         h("button", { class: "btn", type: "button", onclick: add }, "+ Thêm"),
         f.menu_slugs.length
@@ -3522,7 +3552,7 @@ async function renderSettings(notice) {
         h("span", { class: "hint" }, ` ${MENU_TTL_MIN}-${MENU_TTL_MAX}; hết hạn thì nhắn số sẽ nhận lại danh sách mới`)),
       menuTtl,
       h("label", { class: "f" }, "Mục trong danh sách và thứ tự",
-        h("span", { class: "hint" }, ` tối đa ${MAX_MENU_SLUGS} mục; dòng [nhóm] hiện mỗi khi nhóm đổi`)),
+        h("span", { class: "hint" }, ` tối đa ${MAX_MENU_SLUGS} mục; khi tự chọn mục, dòng [nhóm] hiện mỗi khi nhóm đổi`)),
       menuBox,
       h("label", { class: "f" }, "Xem trước"),
       menuPreviewBox,
