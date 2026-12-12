@@ -946,7 +946,8 @@ function filterHistory(rows, q = "") {
   const needle = unaccent(q).trim();
   if (!needle) return rows;
   return rows.filter((c) =>
-    unaccent([historyPeople(c), maskPii(c.question), c.reply_text, c.image_summary, c.matched_slug].join("\n"))
+    unaccent([historyPeople(c), maskPii(c.question), c.reply_text, c.image_summary, c.matched_slug,
+      maskPii(c.ai_understanding)].join("\n"))
       .includes(needle));
 }
 
@@ -1229,6 +1230,29 @@ function suggestionPrefill(question, botName) {
  * Thẻ Lịch sử hiện gì (spec mục 3): "added" = nhãn "✓ Đã thêm vào gợi ý"; "button" = nút; null = không có.
  * Nút chỉ hiện với lượt "Trả lời được" bằng một mục còn ở trạng thái Đã duyệt, có câu chữ.
  */
+/**
+ * Độ tin cậy kèm nghĩa của nó. Bot không chọn mục (Kho không có): con số là mức chắc rằng kho
+ * không có mục phù hợp; dưới ngưỡng: mức chắc của mục AI chọn nhưng chưa đủ để trả lời.
+ * @returns {{short: string, long: string} | null}
+ */
+function confidenceLabel(c) {
+  if (typeof c?.confidence !== "number" || !Number.isFinite(c.confidence)) return null;
+  const v = c.confidence.toFixed(2);
+  if (!c.matched_slug && c.reason === "no_match") {
+    return { short: `chắc ${v} là kho không có`, long: `${v}: mức chắc rằng kho không có mục phù hợp` };
+  }
+  if (!c.matched_slug && c.reason === "low_confidence") {
+    return { short: `độ tin cậy ${v}, dưới ngưỡng`, long: `${v}: dưới ngưỡng nên bot không trả lời` };
+  }
+  return { short: `độ tin cậy ${v}`, long: v };
+}
+
+/** "Mục gần nhất" chỉ hiện khi khác mục bot đã dùng để trả lời. */
+function nearestSlugToShow(c) {
+  const n = typeof c?.nearest_slug === "string" && c.nearest_slug ? c.nearest_slug : null;
+  return n && n !== c.matched_slug ? n : null;
+}
+
 function suggestionState(c, kb) {
   if (!c || isAdminReply(c) || historyStatus(c).key !== "answered") return null;
   if (c.suggestion_added_at) return "added";
@@ -1801,7 +1825,10 @@ function historyCard(c) {
   const suggTitle = sugg === "added" && c.suggestion_kb_item_id
     ? `Đã thêm vào mục ${state.kb.get(c.suggestion_kb_item_id)?.title ?? c.suggestion_kb_item_id}`
     : null;
-  const piiHere = hasPii(c.question, c.image_text);
+  const piiHere = hasPii(c.question, c.image_text, c.ai_understanding);
+  const conf = confidenceLabel(c);
+  const nearSlug = nearestSlugToShow(c);
+  const nearItem = nearSlug ? state.kb.get(nearSlug) : null;
   const photo = isImage ? safePhotoUrl(c.photo_url) : null;
   const openLabel = revealLabel(!!photo, piiHere);
   const toggle = () => {
@@ -1850,10 +1877,15 @@ function historyCard(c) {
       c.question ? ["“", piiText(c.question, revealed), "”"] : h("span", { class: "muted" }, "(không có chữ)")),
     h("p", { class: "muted", style: "margin:4px 0 0" }, [
       item || c.matched_slug ? `Mục: ${item?.title ?? c.matched_slug}` : "",
-      typeof c.confidence === "number" ? `độ tin cậy ${c.confidence.toFixed(2)}` : "",
-      reasonText ? `Lý do: ${reasonText}` : "",
+      conf?.short ?? "",
+      // "chắc … là kho không có" / "dưới ngưỡng" đã nói lý do.
+      reasonText && !(conf && !c.matched_slug && ["no_match", "low_confidence"].includes(c.reason))
+        ? `Lý do: ${reasonText}` : "",
       isImage && c.image_summary ? `Ảnh: ${c.image_summary}` : "",
     ].filter(Boolean).join(" · ")),
+    c.ai_understanding && !admin
+      ? h("p", { class: "muted", style: "margin:4px 0 0" }, "Bot hiểu là: ", piiText(c.ai_understanding, revealed))
+      : null,
     isOpen ? h("div", { class: "histd" },
       openLabel ? h("div", { class: "row", style: "justify-content:flex-end" },
         revealed
@@ -1900,7 +1932,9 @@ function historyCard(c) {
         h("h4", {}, "Bot đã hỗ trợ"),
         meta("Kết quả", st.label),
         meta("Mục đã chọn", item || c.matched_slug ? `${item?.title ?? "(mục đã xóa)"} (${c.matched_slug})` : null),
-        meta("Độ tin cậy", typeof c.confidence === "number" ? c.confidence.toFixed(2) : null),
+        meta("Bot hiểu là", c.ai_understanding ? piiText(c.ai_understanding, revealed) : null),
+        meta("Mục gần nhất", nearSlug ? `${nearItem?.title ?? "(mục đã xóa)"} (${nearSlug})` : null),
+        meta("Độ tin cậy", conf?.long ?? null),
         meta("Lý do", reasonText),
         meta("Ảnh gửi kèm", typeof c.images_sent === "number"
           ? `${c.images_sent} ảnh${c.images_as_links ? `, ${c.images_as_links} thành link` : ""}` +
@@ -1915,7 +1949,7 @@ function historyCard(c) {
         c.reply_text
           ? h("div", { class: "quote" }, c.reply_text)
           : h("p", { class: "muted" }, "Bot không gửi tin nào."),
-        item || sugg ? h("div", { class: "actions" },
+        item || sugg || nearItem ? h("div", { class: "actions" },
           sugg === "added"
             ? h("span", { class: "chip st-ok", title: suggTitle }, "✓ Đã thêm vào gợi ý")
             : sugg === "button"
@@ -1924,7 +1958,10 @@ function historyCard(c) {
               : null,
           item ? h("button", { class: "btn", onclick: () => itemEditor({
             slug: c.matched_slug, form: itemToForm(c.matched_slug, item), onDone: () => go("history"),
-          }) }, "Mở mục") : null) : null,
+          }) }, "Mở mục") : null,
+          nearItem ? h("button", { class: "btn", onclick: () => itemEditor({
+            slug: nearSlug, form: itemToForm(nearSlug, nearItem), onDone: () => go("history"),
+          }) }, "Mở mục gần nhất") : null) : null,
       ),
     ) : null,
   );
