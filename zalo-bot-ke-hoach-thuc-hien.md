@@ -6,19 +6,25 @@ Cập nhật: 16/11/2026 (tối: thêm mục "Tiến độ" ngay dưới). Tài 
 
 Bot Zalo trả lời câu hỏi hướng dẫn sử dụng (HDSD) trong nhóm Zalo của người dùng khối chính quyền, dựa trên PDF, ảnh và video HDSD đã có. AI chỉ trả lời từ nội dung đã duyệt trong kho tri thức. Câu hỏi bot chưa trả lời được sẽ hiện trên trang quản trị để bạn soạn đáp án, duyệt và đưa vào kho. Giai đoạn đầu chỉ mình bạn dùng và nhận ca chuyển giao.
 
-## Tiến độ (16/11/2026)
+## Tiến độ (cập nhật 12/12/2026)
 
-Thứ tự làm đã đổi theo [spec/spec-buoc-A-B-C-D.md](spec/spec-buoc-A-B-C-D.md): bỏ qua nhập PDF/ảnh (giai đoạn 2 cũ, để sau), làm trước vòng khép kín bằng kho chữ. Chi tiết: [báo cáo/bao-cao-buoc-B-C-D.md](báo%20cáo/bao-cao-buoc-B-C-D.md).
+Thứ tự làm đã đổi theo [spec/spec-buoc-A-B-C-D.md](spec/spec-buoc-A-B-C-D.md): bỏ qua nhập PDF/ảnh (giai đoạn 2 cũ, để sau), làm trước vòng khép kín bằng kho chữ. Chi tiết bước B-D: [báo cáo/bao-cao-buoc-B-C-D.md](báo%20cáo/bao-cao-buoc-B-C-D.md). Bảng trạng thái đầy đủ kèm commit: [README.md](README.md).
 
 | Phần | Tương ứng kế hoạch dưới | Trạng thái |
 |---|---|---|
 | Giai đoạn 1: webhook | Giai đoạn 1 | Xong, qua cổng duyệt |
-| A: soạn kho chữ và bộ thử | Giai đoạn 2 (phần chữ) | Đang làm: 4 mục `approved`, 5 câu thử (mục tiêu 30-50 mục, 30 câu) |
+| A: soạn kho chữ và bộ thử | Giai đoạn 2 (phần chữ) | Đang làm (16/11: 4 mục `approved`, 5 câu thử; mục tiêu 30-50 mục, 30 câu). Từ 25/11 bổ sung cách hỏi trực tiếp từ tab Lịch sử |
 | B: script nạp/xuất/duyệt Excel | Giai đoạn 2 | Xong |
 | C: AI chọn mục, trả lời nguyên văn | Giai đoạn 3 | Đã triển khai và bật; trả lời và chuyển ca đúng trên Zalo thật. Còn thiếu bộ thử đủ 30 câu và so Sonnet |
-| D: trang quản trị | Giai đoạn 4 | Đã lên GitHub Pages, quy tắc đã triển khai; chờ tạo `admins/{uid}` để thử vòng khép kín |
-| Nhập PDF, ảnh, `sendPhoto` | Giai đoạn 2 (bước 2.3, 2.4), 3.5 | Chưa làm (`steps`, `image_urls` đã chừa chỗ trong `kb_items`) |
-| Chạy thử và vận hành | Giai đoạn 5 | Bắt đầu khi vòng khép kín chạy được |
+| D: trang quản trị | Giai đoạn 4 | Trên GitHub Pages; thêm dần tab Lịch sử (G), Trả lời người hỏi, Câu gợi ý, lọc Thống kê theo ngày |
+| E: ảnh trong câu trả lời (`sendPhoto`) | Giai đoạn 2 (2.4), 3.5 | Đã triển khai 16/11. `sendPhoto` chạy được với link công khai (ảnh lưu Firebase Storage); ảnh tải từ trang quản trị, chưa nhập từ PDF |
+| F: AI đọc ảnh người dùng gửi | Giai đoạn 3 (3.7) | Đã triển khai 17/11; bật bằng `image_ai_enabled` |
+| G, G2: lịch sử hỗ trợ, xem ảnh gốc | Giai đoạn 4 | Đã triển khai 17/11 |
+| Trả lời người hỏi, Câu gợi ý | Giai đoạn 4 (vòng khép kín) | Mã xong 25/11 |
+| Bot hiểu là (tóm tắt ý người hỏi, mục gần nhất) | Giai đoạn 4 | Đang làm trên nhánh `bot-hieu-la`, chưa triển khai |
+| Zalo OA (OA-0, OA-0b) | Giai đoạn 6 | OA-0 nhận sự kiện thật 25/11, đã xác nhận cách ký (V2, OA Secret Key). OA-1 (trả lời qua OA) chưa làm |
+| Nhập PDF | Giai đoạn 2 (bước 2.3) | Chưa làm (`steps` đã chừa chỗ trong `kb_items`) |
+| Chạy thử và vận hành | Giai đoạn 5 | Đang chạy thật trong nhóm (26/11: 81 bản ghi `conversations`) |
 
 Thay đổi so với kế hoạch dưới: **AI không soạn câu trả lời**, chỉ chọn mục (`{slug, confidence}`), bot gửi nguyên văn nội dung đã duyệt (bảng quyết định trong spec A-D, mục 1). Model đã chốt: Haiku 5.5. Trang quản trị: HTML đơn trên GitHub Pages (`vancongkhanh.github.io/zalo-bot-admin`). Cấu trúc dữ liệu thực tế xem [README.md](README.md); bảng "Dữ liệu trong Firestore" ở mục 5 là bản đề xuất ban đầu.
 
@@ -285,7 +291,7 @@ Kết quả `"ok":true` và ảnh hiện trong nhóm thì `sendPhoto` dùng đư
 | 1 | Dự án Firebase: dùng dự án có sẵn hay tạo mới? | Đã chốt: `zalo-bot-tthc-dang` |
 | 2 | Node.js hay Python cho Cloud Functions? | Đã chốt: Node.js 24, TypeScript |
 | 3 | Tên bot hiển thị trong nhóm để cắt phần @ | Đã chốt: "Bot TTHC Đảng" |
-| 4 | Lưu ảnh ở Firebase Storage hay GitHub Pages? | Còn mở, khi làm nhập PDF/ảnh |
+| 4 | Lưu ảnh ở Firebase Storage hay GitHub Pages? | Đã chốt ở bước E: Firebase Storage (`US-CENTRAL1`) |
 | 5 | Haiku hay Sonnet? | Đã chốt: Haiku 5.5. Nên so lại với Sonnet khi bộ thử đủ 30 câu |
 | 6 | Ngưỡng "đủ chắc chắn" và danh sách chủ đề ưu tiên | Ngưỡng tạm 0,7; chỉnh sau khi có bộ thử đủ. Chủ đề ưu tiên: lấy từ `unanswered` |
 | 7 | Địa chỉ (tên miền) cho trang quản trị | Đã chốt: `vancongkhanh.github.io/zalo-bot-admin` |

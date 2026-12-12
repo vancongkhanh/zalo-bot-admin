@@ -1,5 +1,7 @@
 # Báo cáo các bước B, C, D: kho tri thức, bot trả lời, trang quản trị
 
+> Báo cáo này chụp lại trạng thái ngày 16/11/2026. Trạng thái mới nhất (bước E, F, G, OA, trả lời người hỏi, câu gợi ý...) xem [README.md](../README.md).
+
 Ngày: 16/11/2026. Theo spec [spec-buoc-A-B-C-D.md](../spec/spec-buoc-A-B-C-D.md). Báo cáo giai đoạn 1 nằm trong tệp Word cùng thư mục.
 
 ## 1. Tóm tắt

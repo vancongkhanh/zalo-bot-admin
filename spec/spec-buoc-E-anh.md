@@ -1,6 +1,6 @@
 # Spec bước E: ảnh trong câu trả lời
 
-Dành cho Claude Code. Ngày soạn: 16/11/2026. Trạng thái: **bạn đã duyệt ngày 16/11/2026; đã triển khai 16/11/2026; chờ thử thật** (xem mục 9). Đọc kèm [spec-buoc-A-B-C-D.md](spec-buoc-A-B-C-D.md) (spec này sửa quyết định 7 của spec đó: "Ảnh trong câu trả lời: chưa làm").
+Dành cho Claude Code. Ngày soạn: 16/11/2026. Trạng thái: **bạn đã duyệt ngày 16/11/2026; đã triển khai 16/11/2026**; `sendPhoto` đã gửi ảnh thật được, chưa ghi lại kết quả thử đủ E1-E10 (xem mục 9). Đọc kèm [spec-buoc-A-B-C-D.md](spec-buoc-A-B-C-D.md) (spec này sửa quyết định 7 của spec đó: "Ảnh trong câu trả lời: chưa làm").
 
 ## 0. Căn cứ và phạm vi
 

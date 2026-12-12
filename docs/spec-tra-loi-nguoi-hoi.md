@@ -4,6 +4,7 @@
 **Tính năng:** Từ tab "Câu chưa trả lời", admin soạn/gắn đáp án và gửi tin trả lời vào đúng nhóm/chat của người đã hỏi.
 **Phiên bản:** v1 — chỉ gửi văn bản. Hình ảnh để phiên bản sau.
 **Ngày:** 25/11/2026
+**Trạng thái (12/12/2026):** bước 2–6 đã làm xong (commit `1b31ff2`, 25/11/2026). Điều kiện tiên quyết mục 2 đạt 25/11/2026. Phiên bản sau (ảnh, trả lời tin bất kỳ trong Lịch sử) chưa làm.
 
 ---
 

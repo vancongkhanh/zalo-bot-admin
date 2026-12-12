@@ -1,6 +1,6 @@
 # Spec các bước A, B, C, D: Kho chữ, bot trả lời, quản lý câu chưa trả lời
 
-Dành cho Claude Code. Ngày soạn: 16/11/2026. Trạng thái: **bản nháp, chờ bạn duyệt** (chưa giao). Đọc kèm `zalo-bot-ke-hoach-thuc-hien.md` và báo cáo giai đoạn 1.
+Dành cho Claude Code. Ngày soạn: 16/11/2026. Trạng thái: **đã duyệt và làm xong 16/11/2026** (B, C, D đã triển khai; xem báo cáo B-C-D). Đọc kèm `zalo-bot-ke-hoach-thuc-hien.md` và báo cáo giai đoạn 1.
 
 Spec này thay thứ tự cũ: bỏ qua nhập PDF/ảnh (spec giai đoạn 2 cũ để lại làm bước sau), làm trước vòng khép kín **câu hỏi vào, bot trả lời từ kho chữ, câu chưa trả lời được thì hiện cho bạn bổ sung**.
 

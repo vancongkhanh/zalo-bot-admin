@@ -1,6 +1,6 @@
 # Spec bước F: AI đọc ảnh người dùng gửi
 
-Dành cho Claude Code. Ngày soạn: 17/11/2026. Trạng thái: **bạn đã duyệt ngày 17/11/2026; đã viết mã và kiểm thử trên emulator; chưa triển khai** (xem mục 10). Đọc kèm:
+Dành cho Claude Code. Ngày soạn: 17/11/2026. Trạng thái: **bạn đã duyệt ngày 17/11/2026; đã triển khai 17/11/2026** (`functions,firestore`; xem mục 10). Đọc kèm:
 
 - [spec-buoc-A-B-C-D.md](spec-buoc-A-B-C-D.md): luồng chọn mục bằng AI;
 - [spec-buoc-E-anh.md](spec-buoc-E-anh.md): spec này sửa dòng "Ngoài phạm vi: đọc ảnh người dùng gửi tới bot" của spec E.

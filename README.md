@@ -7,17 +7,32 @@ Bot Zalo trả lời câu hỏi hướng dẫn sử dụng trong nhóm Zalo. Ng�
 - Trang quản trị: `https://vancongkhanh.github.io/zalo-bot-admin/` (kho GitHub riêng `zalo-bot-admin`)
 - Báo cáo chi tiết từng bước: [báo cáo/](báo%20cáo/), spec: [spec/](spec/), kế hoạch tổng: [zalo-bot-ke-hoach-thuc-hien.md](zalo-bot-ke-hoach-thuc-hien.md)
 
-## Trạng thái (16/11/2026)
+## Trạng thái (cập nhật 12/12/2026)
 
-| Bước | Nội dung | Trạng thái |
-|---|---|---|
-| Giai đoạn 1 | Webhook: xác thực, chống trùng, nhóm được phép, nhật ký, bộ đếm | Đã triển khai, qua cổng duyệt |
-| B | Script nạp/xuất/duyệt kho từ Excel (`scripts/kb`) | Xong, đạt B1-B6 |
-| C | AI chọn mục, trả lời nguyên văn, chuyển ca, `unanswered`, thống kê | Đã triển khai 16/11 16:21, `ai_enabled` đang bật; C2, C3, C8 đạt khi chạy thật |
-| D | Trang quản trị + quy tắc Firestore | Quy tắc đã triển khai; trang đã lên GitHub Pages; chờ tạo `admins/{uid}` để thử D2-D6 |
-| E | Ảnh trong câu trả lời (Firebase Storage, `sendPhoto`) | Đã triển khai 16/11/2026 (Storage `US-CENTRAL1`, quy tắc, hàm); chờ tải trang mới lên GitHub và thử E1-E10 thật. Xem [spec/spec-buoc-E-anh.md](spec/spec-buoc-E-anh.md) |
+Nhánh đang làm: `bot-hieu-la` (tách từ `main` sau commit `f3eedc7`, 26/11/2026).
 
-Xem [báo cáo/bao-cao-buoc-B-C-D.md](báo%20cáo/bao-cao-buoc-B-C-D.md) để biết tiêu chí từng bước, chi phí đo được và việc còn lại.
+| Bước | Nội dung | Commit | Trạng thái |
+|---|---|---|---|
+| Giai đoạn 1 | Webhook: xác thực, chống trùng, nhóm được phép, nhật ký, bộ đếm | `344e688` | Đã triển khai, qua cổng duyệt |
+| B | Script nạp/xuất/duyệt kho từ Excel (`scripts/kb`) | `079dae8` | Xong, đạt B1-B6 |
+| C | AI chọn mục, trả lời nguyên văn, chuyển ca, `unanswered`, thống kê | `faf5f8e` | Đã triển khai 16/11 16:21, `ai_enabled` đang bật; C2, C3, C8 đạt khi chạy thật |
+| D | Trang quản trị + quy tắc Firestore | `435e60b` | Quy tắc đã triển khai; trang trên GitHub Pages |
+| E | Ảnh trong câu trả lời (Firebase Storage, `sendPhoto`) | `773ea60`, `4b27bce` | Đã triển khai 16/11/2026 (Storage `US-CENTRAL1`). Xem [spec/spec-buoc-E-anh.md](spec/spec-buoc-E-anh.md) |
+| F | AI đọc ảnh người dùng gửi (có @bot trong chú thích) | `76b1d4c` | Đã triển khai 17/11/2026; `image_ai_enabled` mặc định tắt. [spec/spec-buoc-F-doc-anh.md](spec/spec-buoc-F-doc-anh.md) |
+| G, G2 | Tab Lịch sử (ẩn thông tin cá nhân, `pii_views`), xem ảnh gốc qua `photo_url`; tỷ giá VND, gợi ý cách hỏi bằng AI | `76b1d4c` | Đã triển khai 17/11/2026 (`zalowebhook-00010-wuv`). [spec/spec-buoc-G-lich-su.md](spec/spec-buoc-G-lich-su.md), [spec/spec-buoc-G2-xem-anh-goc.md](spec/spec-buoc-G2-xem-anh-goc.md) |
+| OA-0, OA-0b | Webhook Zalo OA tối thiểu `zaloOaWebhook` (chỉ ghi log) + tệp xác thực URL | `f8ef94c`, `43779e6`, `d6b5850` | OA-0 đã chạy thật 25/11/2026: chữ ký xác nhận là V2 với `ZALO_OA_SECRET_KEY` (khóa app không ký). Chưa làm OA-1 (trả lời qua OA) |
+| Trả lời người hỏi | Admin gửi đáp án vào đúng nhóm người đã hỏi (`sendReplyToAskers`, `skipAsks`, `asks`) | `1b31ff2` | Mã và kiểm thử xong 25/11/2026; điều kiện tiên quyết (bot gửi tin vào nhóm khi không ai @bot) đạt 25/11. [docs/spec-tra-loi-nguoi-hoi.md](docs/spec-tra-loi-nguoi-hoi.md) |
+| Câu gợi ý | Thêm câu người dùng hỏi vào cách hỏi của mục, từ tab Lịch sử (`addSuggestedQuestion`) | `f8069cb` | Mã và kiểm thử xong 25/11/2026. [docs/spec-them-cau-hoi-goi-y.md](docs/spec-them-cau-hoi-goi-y.md) |
+| Tải lại, lọc Thống kê | Nút ↻ Tải lại ở 4 tab; Thống kê lọc theo khoảng ngày Từ–Đến | `f3eedc7` | Mã xong 26/11/2026 (chỉ trang quản trị) |
+| Bot hiểu là | AI trả thêm `hieu_la` (tóm tắt người dùng muốn gì) và `muc_gan_nhat`; lưu `ai_understanding`, `nearest_slug` vào `conversations`; thẻ Lịch sử hiện "Bot hiểu là", "Mục gần nhất", độ tin cậy kèm nghĩa | chưa commit | Đang làm trên nhánh `bot-hieu-la`; kiểm thử đạt, chưa triển khai |
+
+Ngày triển khai thật của các hàm callable (`sendReplyToAskers`, `skipAsks`, `addSuggestedQuestion`) và trang quản trị bản mới nhất chưa được ghi lại trong tài liệu: kiểm tra trong Firebase Console > Functions và kho `zalo-bot-admin` trước khi tin.
+
+**Sắp tới hạn:** khóa Anthropic `key_zalo_bot` (nếu để hạn mặc định 30 ngày) hết hạn khoảng **16/12/2026**. Tạo khóa mới, `firebase functions:secrets:set ANTHROPIC_API_KEY`, rồi `firebase deploy --only functions` trước ngày đó.
+
+Ý tưởng tạm gác (26/11/2026): bot xử lý cả tin nhóm có @Khánh. Zalo Bot chỉ gửi webhook tin có tag bot (81 bản ghi thật, 0 `no_mention`); hướng còn lại là thử đưa Zalo OA vào nhóm.
+
+Xem [báo cáo/bao-cao-buoc-B-C-D.md](báo%20cáo/bao-cao-buoc-B-C-D.md) để biết tiêu chí bước B-D, chi phí đo được và việc còn lại lúc đó (16/11).
 
 ## Cấu trúc
 
@@ -27,10 +42,17 @@ firestore.rules           quy tắc: chỉ admins/{uid} đọc/ghi qua trang qu�
 storage.rules             quy tắc Storage (bước E): admins tải ảnh vào kb_images/{slug}/, không ghi đè, không xóa
 firestore.indexes.json    chỉ mục unanswered; TTL cho processed_events.expire_at, conversations.expire_at
 functions/src/
-  index.ts       hàm zaloWebhook (nối secrets, Firestore, logger, Anthropic vào luồng xử lý), suggestQuestions và usdVndRate
+  index.ts       khai báo các hàm: zaloWebhook, zaloOaWebhook (HTTP); suggestQuestions, usdVndRate,
+                 sendReplyToAskers, skipAsks, addSuggestedQuestion (callable, chỉ admins)
   suggest.ts     trang quản trị: AI gợi ý "cách hỏi" cho một mục (chỉ admins gọi được; gợi ý không gửi người dùng Zalo)
-  webhook.ts     luồng xử lý chính (giai đoạn 1, bước C, ảnh bước E, đọc ảnh người dùng bước F)
-  selector.ts    gọi Claude chọn mục: trả {slug, confidence}, kiểm tra đầu ra; bước F: chọn mục từ ảnh (+ mô tả cho quản trị)
+  webhook.ts     luồng xử lý chính (giai đoạn 1, bước C, ảnh bước E, đọc ảnh người dùng bước F, ghi asks)
+  selector.ts    gọi Claude chọn mục: trả {slug, confidence} + hieu_la, muc_gan_nhat (chỉ cho quản trị), kiểm tra đầu ra;
+                 bước F: chọn mục từ ảnh (+ mô tả, chữ trên ảnh cho quản trị)
+  adminReply.ts, replyStore.ts   trả lời người hỏi: gom asks theo nhóm, gửi, ghi admin_replies, conversations admin_reply_…
+  replyMessage.ts                dựng tin trả lời người hỏi (trang quản trị chép y hệt; chung bộ mẫu fixtures/reply-message.json)
+  suggestion.ts, suggestionStore.ts   thêm câu gợi ý: kiểm trùng, chặn 50 câu và thông tin cá nhân, transaction ghi kho + log
+  oaWebhook.ts   OA-0: nhận sự kiện Zalo OA, chỉ ghi log đã che dữ liệu, thử chữ ký V1-V4
+  zaloVerifier.ts  OA-0b: trả tệp HTML xác thực quyền sở hữu URL (nội dung nhúng, bản gốc trong docs/)
   fxRate.ts      tỷ giá bán USD Vietcombank cho ô chi phí AI (đọc XML công khai, đệm 6 giờ ở fx_rates/usd_vnd; chỉ admins gọi)
   imageFetch.ts  bước F: tải ảnh người dùng từ photo_url (https, ≤ 5 MB, 10 giây, nhận dạng JPEG/PNG/WebP/GIF), không lưu
   kb.ts          mục kho, ghép câu trả lời + link, chọn ảnh gửi/thành link, chuẩn hóa câu hỏi cho unanswered
@@ -49,6 +71,9 @@ admin/
   index.html          trang quản trị (bước D), một tệp; bản chạy thật chép sang kho zalo-bot-admin
   test/               kiểm thử logic trang và quy tắc Firestore, Storage (emulator), dữ liệu giả để xem trước
   README.md           cài đặt, quyền, kiểm thử, xem trước
+spec/                 spec các bước giai đoạn 1, A-D, E, F, G, G2
+docs/                 spec OA-0, trả lời người hỏi, câu gợi ý; tệp giao việc cho Claude Code; tệp xác thực Zalo
+báo cáo/              báo cáo giai đoạn 1 (Word) và bước B-C-D
 input/                Excel dữ liệu thật (không commit)
 ```
 
@@ -99,6 +124,7 @@ Sau khi đổi secret phải **triển khai lại** (`firebase deploy --only fun
 | `image_quota_message` | string | Bước F. Tin gửi khi hết hạn mức đọc ảnh (tối đa 500 ký tự) |
 | `image_summary_enabled` | boolean | Bước F. Mặc định `true`: AI trả thêm mô tả ngắn của ảnh, chỉ lưu cho quản trị, không gửi người dùng |
 | `image_text_enabled` | boolean | Bước G. Mặc định `true`: AI chép chữ đọc được trên ảnh (tối đa 1.000 ký tự, thông tin cá nhân bọc `⟦…⟧`) vào `conversations.image_text`, chỉ quản trị xem trên màn Lịch sử, không gửi người dùng, không ghi log |
+| `suggestion_warn_confidence` | number 0-1 | Câu gợi ý. Chỉ trang quản trị dùng (bot bỏ qua). Mặc định `0.85`: độ tin cậy dưới mức này thì hộp thoại "Thêm vào câu gợi ý" cảnh báo vàng |
 | `updated_at`, `updated_by` | | Trang quản trị ghi khi lưu Cài đặt |
 
 Giá trị sai kiểu hoặc ngoài khoảng: hàm dùng mặc định và ghi cảnh báo "Cấu hình config/main". Hàm đọc lại cấu hình ở mỗi yêu cầu: sửa trong Console hoặc trang quản trị là có hiệu lực từ tin tiếp theo.
@@ -109,10 +135,10 @@ Giá trị sai kiểu hoặc ngoài khoảng: hàm dùng mặc định và ghi c
 
 1. Kiểm tra header bí mật, loại sự kiện, nhóm được phép, chống trùng theo `message_id` (ghi **trước** khi gọi AI), cắt @tên bot, hạn mức tin tháng.
 2. `ai_enabled = false`: trả "Đã nhận: ..." như giai đoạn 1. Câu hỏi rỗng: gửi tin hướng dẫn.
-3. Đọc các mục `approved` (bộ nhớ đệm 60 giây). Gọi Claude **một lần** với câu hỏi và danh sách mục (slug, tiêu đề, cách hỏi; **không gửi nội dung trả lời**). Đầu ra JSON `{slug, confidence}` được kiểm tra: JSON hợp lệ, slug có trong danh sách, confidence 0-1.
+3. Đọc các mục `approved` (bộ nhớ đệm 60 giây). Gọi Claude **một lần** với câu hỏi và danh sách mục (slug, tiêu đề, cách hỏi; **không gửi nội dung trả lời**). Đầu ra JSON `{slug, confidence}` được kiểm tra: JSON hợp lệ, slug có trong danh sách, confidence 0-1. AI trả thêm `hieu_la` (≤ 200 ký tự) và `muc_gan_nhat`, đặt sau phần quyết định; hai trường này chỉ lưu cho quản trị (`ai_understanding`, `nearest_slug`), sai kiểu thì bỏ, không ảnh hưởng trả lời.
 4. Slug hợp lệ và `confidence >= confidence_threshold`: gửi nguyên văn `answer` + link (`Nhãn: URL`), tối đa 2.000 ký tự.
    Mục có ảnh (bước E): `max_images_per_answer` ảnh đầu được gửi **sau** tin chữ, mỗi ảnh một tin `sendPhoto`, chú thích riêng hoặc "Bước i/n"; ảnh còn lại thành dòng `Ảnh i: URL` cuối tin chữ. Nếu đã gửi + 1 + số ảnh vượt `monthly_message_limit` thì chỉ gửi tin chữ, mọi ảnh thành link. Tin chữ lỗi thì không gửi ảnh; một ảnh lỗi thì ghi lỗi và gửi tiếp ảnh sau.
-5. Không có slug, dưới ngưỡng, lỗi/hết giờ AI, hết hạn mức AI: gửi `handoff_message`, ghi `unanswered`.
+5. Không có slug, dưới ngưỡng, lỗi/hết giờ AI, hết hạn mức AI: gửi `handoff_message`, ghi `unanswered` và một lượt hỏi `asks/{message_id}` (để admin trả lời lại đúng nhóm sau khi có đáp án).
 6. Ghi `conversations`, `usage`, `stats_daily`, `hit_count`. Luôn trả HTTP 200.
 
 **Tin ảnh (bước F, `message.image.received`):** chỉ xử lý khi chú thích có `@tên bot`, `ai_enabled` và `image_ai_enabled` cùng bật; nếu không thì `ignored` (`no_mention`, `image_ai_disabled`), không tải ảnh, không gọi AI. Hết `monthly_image_ai_limit` hoặc `monthly_ai_call_limit`: gửi `image_quota_message`. Hàm tải ảnh từ `photo_url` vào bộ nhớ (lỗi: gửi `handoff_message`, lý do `image_fetch_error`), gửi Claude ảnh base64 kèm chú thích đã cắt tên bot. Đầu ra `{slug, confidence, mo_ta, noi_dung_anh}` được kiểm tra như câu chữ; từ đó giống hệt bước 4-6. **Không lưu ảnh.** Bước G2: tin ảnh có gọi tên bot được lưu `photo_url` (link https của Zalo) vào `conversations` để quản trị xem lại; không bao giờ ghi vào log, `unanswered` hay gửi đi đâu khác. Spec: [spec/spec-buoc-F-doc-anh.md](spec/spec-buoc-F-doc-anh.md).
@@ -122,11 +148,14 @@ Giá trị sai kiểu hoặc ngoài khoảng: hàm dùng mặc định và ghi c
 | Nơi | Nội dung |
 |---|---|
 | `processed_events/{message_id}` | `received_at`, `state` (`processing`/`done`/`failed`), `expire_at` (+7 ngày, TTL tự xóa) |
-| `conversations/{message_id}` | `chat_id`, `from_id`, `display_name`, `question`, `reply_text`, `outcome` (`replied`/`ignored`/`error`/`answered`/`handoff`), `ignore_reason`, `error`, `duration_ms`, `created_at`, `expire_at` (+90 ngày, TTL). Khi qua AI thêm `matched_slug`, `confidence`, `reason` (`no_match`/`low_confidence`/`ai_error`/`ai_quota`/`image_quota`/`image_fetch_error`), `ai_ms`, `send_ok`. Mục có ảnh thêm `images_sent`, `image_errors`, `images_as_links`. Tin ảnh (bước F) thêm `source: "image"`, `image_bytes`, `image_type`, `image_summary`, `fetch_ms`; bước G thêm `image_text` (chữ trên ảnh, thông tin cá nhân bọc `⟦…⟧`); bước G2 thêm `photo_url` (chỉ tin ảnh có gọi tên bot, link https ≤ 2.000 ký tự, nếu không thì `null`) |
-| `usage/{YYYY-MM}` | `messages_sent` (đếm mọi lần gọi `sendMessage` và `sendPhoto`, kể cả lỗi), `send_errors`, `photos_sent`, `photo_errors`, `suggest_calls`, `suggest_errors`, `suggest_input_tokens`, `suggest_output_tokens` (nút gợi ý cách hỏi; không tính vào hạn mức AI của bot), `quota_warning_sent`, `ai_calls`, `ai_errors`, `ai_input_tokens`, `ai_output_tokens` (gồm cả lượt đọc ảnh), `image_ai_calls`, `image_ai_errors`, `image_input_tokens`, `image_output_tokens`, `image_fetch_errors` (bước F) (tháng theo giờ Việt Nam) |
+| `conversations/{message_id}` | `chat_id`, `from_id`, `display_name`, `question`, `reply_text`, `outcome` (`replied`/`ignored`/`error`/`answered`/`handoff`), `ignore_reason`, `error`, `duration_ms`, `created_at`, `expire_at` (+90 ngày, TTL). Khi qua AI thêm `matched_slug`, `confidence`, `ai_understanding` (AI tóm tắt người dùng muốn gì, thông tin cá nhân bọc `⟦…⟧`, chỉ quản trị xem), `nearest_slug` (mục gần nhất AI thấy, kể cả khi chuyển ca; không ảnh hưởng trả lời), `reason` (`no_match`/`low_confidence`/`ai_error`/`ai_quota`/`image_quota`/`image_fetch_error`), `ai_ms`, `send_ok`. Mục có ảnh thêm `images_sent`, `image_errors`, `images_as_links`. Tin ảnh (bước F) thêm `source: "image"`, `image_bytes`, `image_type`, `image_summary`, `fetch_ms`; bước G thêm `image_text` (chữ trên ảnh, thông tin cá nhân bọc `⟦…⟧`); bước G2 thêm `photo_url` (chỉ tin ảnh có gọi tên bot, link https ≤ 2.000 ký tự, nếu không thì `null`). Câu gợi ý: `suggestion_added_at`, `suggestion_kb_item_id` khi admin đã thêm câu này vào mục. Tin admin gửi (Trả lời người hỏi): `conversations/admin_reply_{batchId}_{n}`, `outcome: "admin_reply"`, `reply_to_names`, `sent_by`; không tính vào `stats_daily` |
+| `usage/{YYYY-MM}` | `messages_sent` (đếm mọi lần gọi `sendMessage` và `sendPhoto`, kể cả lỗi, gồm cả tin admin gửi), `send_errors`, `admin_replies_sent`, `admin_reply_errors`, `photos_sent`, `photo_errors`, `suggest_calls`, `suggest_errors`, `suggest_input_tokens`, `suggest_output_tokens` (nút gợi ý cách hỏi; không tính vào hạn mức AI của bot), `quota_warning_sent`, `ai_calls`, `ai_errors`, `ai_input_tokens`, `ai_output_tokens` (gồm cả lượt đọc ảnh), `image_ai_calls`, `image_ai_errors`, `image_input_tokens`, `image_output_tokens`, `image_fetch_errors` (bước F) (tháng theo giờ Việt Nam) |
 | `stats_daily/{YYYY-MM-DD}` | `questions`, `answered`, `handoff`, `ai_errors`, `photos_sent`, `image_questions` (bước F), `item_hits.{slug}` (ngày theo giờ Việt Nam; chung mọi nhóm) |
 | `pii_views/{auto}` | Bước G. Mỗi lần quản trị bấm "Hiện thông tin cá nhân" trên màn Lịch sử: `conversation_id`, `viewed_by`, `viewed_at`. Chỉ thêm, không sửa, không xóa |
-| `unanswered/{id}` | Câu chuyển ca gộp theo câu đã chuẩn hóa (bỏ dấu, chữ thường). `cluster_key`, `samples` (≤ 3), `count`, `first_asked_at`, `last_asked_at`, `reason`, `best_guess_slug`, `best_guess_confidence`, `status` (`new`/`answered`/`ignored`), `answered_slug`, `answered_at`, `handled_by`. Tin ảnh (bước F): `source: "image"`, `image_summary`, mẫu có tiền tố `[Ảnh] `; ảnh không chú thích thì mỗi tin một bản ghi `img_{message_id}`. Không lưu mã người dùng. Hỏi lại câu đã xử lý mà bot vẫn chuyển ca thì về lại `new` |
+| `unanswered/{id}` | Câu chuyển ca gộp theo câu đã chuẩn hóa (bỏ dấu, chữ thường). `cluster_key`, `samples` (≤ 3), `count`, `first_asked_at`, `last_asked_at`, `reason`, `best_guess_slug`, `best_guess_confidence`, `status` (`new`/`answered`/`ignored`), `answered_slug`, `answered_at`, `handled_by`. Tin ảnh (bước F): `source: "image"`, `image_summary`, mẫu có tiền tố `[Ảnh] `; ảnh không chú thích thì mỗi tin một bản ghi `img_{message_id}`. Không lưu mã người dùng. Hỏi lại câu đã xử lý mà bot vẫn chuyển ca thì về lại `new`. `pending_ask_count`: số lượt hỏi còn chờ trả lời |
+| `unanswered/{id}/asks/{message_id}` | Trả lời người hỏi. Mỗi lượt hỏi chuyển ca một bản ghi: `chat_id`, `chat_type`, `from_id`, `display_name`, `question` (≤ 500 ký tự), `message_id`, `source`, `asked_at`, `reply_status` (`pending`/`sent`/`failed`/`skipped`), `replied_at`, `reply_error`, `reply_batch_id`, `expire_at` (+90 ngày, TTL). Chỉ hàm ghi; trang chỉ đọc (truy vấn collectionGroup) |
+| `admin_replies/{batchId}` | Mỗi lần admin bấm gửi: `unanswered_id`, `kb_item_id`, `answer_text`, `sent_by`, `created_at`, `results[]` theo nhóm. Chỉ `sendReplyToAskers` ghi |
+| `kb_suggestion_log/{auto}` | Mỗi câu gợi ý được thêm: `kb_item_id`, `question`, `original_text`, `history_ref`, `confidence`, `item_changed`, `duplicate_in_other_item`, `added_by`, `added_by_uid`, `added_at`. Chỉ `addSuggestedQuestion` ghi |
 | `kb_items/{slug}` | `title`, `topic`, `questions[]`, `answer` (≤ 1.500 ký tự), `links[]` (`label`, `url`, `platform`), `keywords[]`, `source`, `status` (`draft`/`approved`/`hidden`), `version`, `hit_count`, `last_hit_at`, `steps[]` (chừa cho nhập PDF), `images[]` (bước E: `url`, `path`, `caption`, `width`, `height`, `bytes`; tối đa 10; chỉ tải từ trang quản trị), `image_urls[]` (cũ, không còn ghi), `created_at`, `updated_at`, `updated_by`, `approved_at`, `approved_by`. Bot chỉ dùng `approved` |
 | `eval_testset/t-NN` | Bộ thử cho `eval-run` (`stt`, `question`, `expected_slug`); bot không đọc |
 | `admins/{uid}` | Tài khoản được dùng trang quản trị (bạn tạo thủ công) |
@@ -139,10 +168,10 @@ Nhóm không có trong danh sách: không ghi `conversations`, chỉ ghi dòng C
 
 | Phần | Lệnh | Ghi chú |
 |---|---|---|
-| Hàm | `cd functions`, `npm install`, `npm run build`, `npm test` | 262 kiểm thử (riêng OA-0/OA-0b: `npx vitest run test/oaWebhook.test.ts test/zaloVerifier.test.ts`) |
-| Script kho | `cd scripts/kb`, `npm install`, `npm test` | 50 kiểm thử |
-| Trang quản trị | `cd admin`, `npm install`, `npm test` | 74 kiểm thử logic |
-| Quy tắc Firestore và Storage | `cd admin`, `npm run test:rules` | 98 kiểm thử trên emulator, cần Java 21 (Temurin) |
+| Hàm | `cd functions`, `npm install`, `npm run build`, `npm test` | 348 kiểm thử, đạt 12/12/2026 (riêng OA-0/OA-0b: `npx vitest run test/oaWebhook.test.ts test/zaloVerifier.test.ts`) |
+| Script kho | `cd scripts/kb`, `npm install`, `npm test` | 50 kiểm thử, đạt 12/12/2026 |
+| Trang quản trị | `cd admin`, `npm install`, `npm test` | 120 kiểm thử logic, đạt 12/12/2026 |
+| Quy tắc Firestore và Storage | `cd admin`, `npm run test:rules` | 98 kiểm thử trên emulator (số lần chạy gần nhất), cần Java 21 (Temurin) |
 
 ## Triển khai
 
@@ -150,6 +179,8 @@ Nhóm không có trong danh sách: không ghi `conversations`, chỉ ghi dòng C
 |---|---|
 | Chỉ hàm | `firebase deploy --only functions` |
 | Chỉ webhook OA-0 | `firebase deploy --only functions:zaloOaWebhook` (không đụng `zaloWebhook`) |
+| Chỉ bot (ví dụ "Bot hiểu là") | `firebase deploy --only functions:zaloWebhook` |
+| Hàm của trang quản trị | `firebase deploy --only functions:sendReplyToAskers,functions:skipAsks,functions:addSuggestedQuestion` (kèm `firestore` nếu đổi quy tắc, chỉ mục) |
 | Chỉ quy tắc và chỉ mục | `firebase deploy --only firestore` |
 | Cả hai | `firebase deploy --only functions,firestore` |
 | Quy tắc Storage (bước E) | `firebase deploy --only storage`. Chỉ chạy được **sau khi bật Storage** trong Console. Lần đầu CLI có thể hỏi cấp quyền cho Storage đọc Firestore (cần cho kiểm tra `admins`): trả lời Yes |

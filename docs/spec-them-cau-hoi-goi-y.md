@@ -4,6 +4,7 @@
 **Tính năng:** Ở tab "Lịch sử", với lượt bot **trả lời được** bằng một mục kho tri thức, admin bấm một nút để đưa câu người dùng đã hỏi vào danh sách câu hỏi gợi ý của mục đó, giúp bot nhận diện tốt hơn các cách hỏi khác nhau.
 **Quan hệ với spec khác:** Độc lập với `spec-tra-loi-nguoi-hoi.md`, có thể làm trước hoặc sau.
 **Ngày:** 25/11/2026
+**Trạng thái (12/12/2026):** bước 2–3 đã làm xong (commit `f8069cb`). Đã chốt khác spec: chặn cứng ở 50 cách hỏi mỗi mục; câu còn thông tin cá nhân thì không cho lưu; không dùng embedding. Bước 4 (S10: hỏi lại đúng câu vừa thêm) chưa ghi kết quả.
 
 ---
 
