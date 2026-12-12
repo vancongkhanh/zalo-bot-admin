@@ -567,3 +567,31 @@ describe("thêm câu gợi ý, bước 2: kb_suggestion_log chỉ admin đọc; 
     await assertFails(updateDoc(doc(outsider(), "config", "main"), { ai_provider: "gemini", ...stamp }));
   });
 });
+
+describe("danh sách hỗ trợ", () => {
+  const stamp = () => ({ updated_at: serverTimestamp(), updated_by: ADMIN.email });
+
+  it("Cài đặt ghi được menu_enabled, menu_intro, menu_slugs, menu_ttl_minutes trong giới hạn", async () => {
+    const ref = doc(admin(), "config", "main");
+    await assertSucceeds(updateDoc(ref, {
+      menu_enabled: true, menu_intro: "Bot hỗ trợ:", menu_slugs: ["ky-so"], menu_ttl_minutes: 10, ...stamp(),
+    }));
+    await assertSucceeds(updateDoc(ref, { menu_slugs: [], menu_ttl_minutes: 120, ...stamp() }));
+    await assertFails(updateDoc(ref, { menu_enabled: "yes", ...stamp() }));
+    await assertFails(updateDoc(ref, { menu_intro: "", ...stamp() }));
+    await assertFails(updateDoc(ref, { menu_intro: "x".repeat(501), ...stamp() }));
+    await assertFails(updateDoc(ref, { menu_slugs: "ky-so", ...stamp() }));
+    await assertFails(updateDoc(ref, { menu_slugs: Array.from({ length: 51 }, (_, i) => `m${i}`), ...stamp() }));
+    await assertFails(updateDoc(ref, { menu_ttl_minutes: 0, ...stamp() }));
+    await assertFails(updateDoc(ref, { menu_ttl_minutes: 121, ...stamp() }));
+    await assertFails(updateDoc(ref, { menu_ttl_minutes: 1.5, ...stamp() }));
+    await assertFails(updateDoc(doc(outsider(), "config", "main"), { menu_enabled: true, ...stamp() }));
+  });
+
+  it("menu_sessions: không ai đọc, ghi được từ trang (kể cả admin)", async () => {
+    await assertFails(getDoc(doc(admin(), "menu_sessions", "abc")));
+    await assertFails(getDocs(collection(admin(), "menu_sessions")));
+    await assertFails(setDoc(doc(admin(), "menu_sessions", "abc"), { slugs: ["ky-so"] }));
+    await assertFails(getDoc(doc(outsider(), "menu_sessions", "abc")));
+  });
+});

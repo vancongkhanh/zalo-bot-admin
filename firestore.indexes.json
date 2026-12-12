@@ -149,6 +149,12 @@
       "indexes": []
     },
     {
+      "collectionGroup": "menu_sessions",
+      "fieldPath": "expire_at",
+      "ttl": true,
+      "indexes": []
+    },
+    {
       "collectionGroup": "asks",
       "fieldPath": "reply_status",
       "indexes": [

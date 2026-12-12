@@ -5,14 +5,21 @@
  * - `processed_events/{message_id}`: chống trùng; `expire_at` (7 ngày) có chính sách TTL.
  * - `conversations/{message_id}`: nhật ký hội thoại; không lưu token hay header.
  * - `usage/{YYYY-MM}`: `messages_sent`, `send_errors` (FieldValue.increment).
+ * - `menu_sessions/{băm chat_id}`: danh sách hỗ trợ gửi gần nhất của nhóm; `expire_at` có chính sách TTL.
  */
+import { createHash } from "node:crypto";
 import { FieldValue, Firestore, Timestamp } from "firebase-admin/firestore";
 import { BotConfig, parseConfig } from "./config";
 import { KbItem, MAX_SAMPLES, toKbItem } from "./kb";
 
 export type EventState = "processing" | "done" | "failed";
-/** replied: trả lời kiểu giai đoạn 1; answered/handoff: bước C. */
-export type Outcome = "replied" | "ignored" | "error" | "answered" | "handoff";
+/** replied: trả lời kiểu giai đoạn 1; answered/handoff: bước C; menu: gửi danh sách hỗ trợ. */
+export type Outcome = "replied" | "ignored" | "error" | "answered" | "handoff" | "menu";
+/**
+ * Vì sao gửi danh sách hỗ trợ: câu trống/chỉ chào/chung chung (luật), AI không chọn được mục với câu ngắn,
+ * chọn số khi danh sách đã hết hạn (hoặc chưa có), chọn số không có trong danh sách.
+ */
+export type MenuReason = "empty" | "greeting" | "generic" | "ai_vague" | "pick_expired" | "pick_invalid";
 export type HandoffReason =
   | "no_match"
   | "low_confidence"
@@ -45,8 +52,8 @@ export interface ConversationRecord {
   ai_ms?: number | null;
   /** Nhà cung cấp AI của lượt gọi (`anthropic`/`gemini`). */
   ai_provider?: string | null;
-  /** "text": trả lời bằng so khớp chữ vì AI lỗi hoặc hết hạn mức; kèm điểm 0-1. */
-  match_source?: "text";
+  /** "text": trả lời bằng so khớp chữ vì AI lỗi hoặc hết hạn mức; kèm điểm 0-1. "menu": người dùng chọn số trong danh sách. */
+  match_source?: "text" | "menu";
   text_match_score?: number;
   /** Kết quả gửi khi outcome là answered/handoff mà gửi lỗi. */
   send_ok?: boolean;
@@ -64,6 +71,13 @@ export interface ConversationRecord {
   image_text?: string | null;
   /** Bước G2: link ảnh của Zalo (chỉ tin ảnh có gọi tên bot), để quản trị xem lại. Không bao giờ ghi log. */
   photo_url?: string | null;
+  // Danh sách hỗ trợ
+  /** Chỉ có khi outcome là "menu". */
+  menu_reason?: MenuReason;
+  /** Số mục trong danh sách đã gửi. */
+  menu_size?: number;
+  /** Số người dùng chọn (khi trả lời theo danh sách, hoặc khi số đó hết hạn/không hợp lệ). */
+  menu_pick?: number;
 }
 
 export interface AiCallRecord {
@@ -86,6 +100,14 @@ export interface DailyStat {
   image?: boolean;
   /** Trả lời bằng so khớp chữ (AI lỗi hoặc hết hạn mức). */
   textMatch?: boolean;
+  /** Trả lời vì người dùng chọn số trong danh sách hỗ trợ. */
+  menuPick?: boolean;
+}
+
+/** Danh sách hỗ trợ gửi gần nhất của một nhóm. */
+export interface MenuSession {
+  slugs: string[];
+  expireAtMs: number;
 }
 
 export interface UnansweredInput {
@@ -153,6 +175,14 @@ export interface Store {
    * tạo `asks/{messageId}` (pending) và tăng `pending_ask_count`; ask đã có thì không tạo lại.
    */
   recordUnanswered(input: UnansweredInput): Promise<void>;
+
+  // Danh sách hỗ trợ
+  /** Lưu danh sách vừa gửi vào nhóm (ghi đè danh sách cũ). */
+  saveMenuSession(chatId: string, slugs: string[], expireAtMs: number): Promise<void>;
+  /** Danh sách gần nhất của nhóm, kể cả đã hết hạn (TTL xóa trễ); null nếu chưa có. */
+  getMenuSession(chatId: string): Promise<MenuSession | null>;
+  /** `stats_daily/{day}.menu_shown` tăng 1. */
+  recordMenuShown(day: string): Promise<void>;
 }
 
 export const COLLECTIONS = {
@@ -165,7 +195,13 @@ export const COLLECTIONS = {
   unanswered: "unanswered",
   /** Subcollection của `unanswered/{id}`. */
   asks: "asks",
+  menuSessions: "menu_sessions",
 } as const;
+
+/** Mã tài liệu `menu_sessions`: băm chat_id (32 ký tự hex), tránh ký tự lạ trong mã nhóm. */
+export function menuSessionId(chatId: string): string {
+  return createHash("sha256").update(chatId, "utf8").digest("hex").slice(0, 32);
+}
 
 export const MAX_ASK_QUESTION_CHARS = 500;
 
@@ -350,6 +386,7 @@ export class FirestoreStore implements Store {
     if (stat.photosSent) data.photos_sent = FieldValue.increment(stat.photosSent);
     if (stat.image) data.image_questions = FieldValue.increment(1);
     if (stat.textMatch) data.text_matched = FieldValue.increment(1);
+    if (stat.menuPick) data.menu_picked = FieldValue.increment(1);
     if (stat.slug) data.item_hits = { [stat.slug]: FieldValue.increment(1) };
     await this.db.collection(COLLECTIONS.statsDaily).doc(day).set(data, { merge: true });
   }
@@ -419,5 +456,30 @@ export class FirestoreStore implements Store {
       if (snap.get("status") !== "new") update.status = "new";
       tx.update(ref, update);
     });
+  }
+
+  async saveMenuSession(chatId: string, slugs: string[], expireAtMs: number): Promise<void> {
+    await this.db.collection(COLLECTIONS.menuSessions).doc(menuSessionId(chatId)).set({
+      chat_id: chatId,
+      slugs,
+      created_at: FieldValue.serverTimestamp(),
+      expire_at: Timestamp.fromMillis(expireAtMs),
+    });
+  }
+
+  async getMenuSession(chatId: string): Promise<MenuSession | null> {
+    const snap = await this.db.collection(COLLECTIONS.menuSessions).doc(menuSessionId(chatId)).get();
+    if (!snap.exists) return null;
+    const slugs = snap.get("slugs");
+    const exp = snap.get("expire_at") as { toMillis?: () => number } | undefined;
+    if (!Array.isArray(slugs) || typeof exp?.toMillis !== "function") return null;
+    return { slugs: slugs.filter((x): x is string => typeof x === "string"), expireAtMs: exp.toMillis() };
+  }
+
+  async recordMenuShown(day: string): Promise<void> {
+    await this.db.collection(COLLECTIONS.statsDaily).doc(day).set(
+      { menu_shown: FieldValue.increment(1), updated_at: FieldValue.serverTimestamp() },
+      { merge: true },
+    );
   }
 }

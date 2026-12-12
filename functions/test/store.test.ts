@@ -13,7 +13,7 @@ vi.mock("firebase-admin/firestore", () => ({
   Timestamp: { fromMillis: (ms: number) => ({ __ms: ms }) },
 }));
 
-import { CONVERSATION_TTL_MS, EVENT_TTL_MS, FirestoreStore, KB_CACHE_MS } from "../src/store";
+import { CONVERSATION_TTL_MS, EVENT_TTL_MS, FirestoreStore, KB_CACHE_MS, menuSessionId } from "../src/store";
 import type { Firestore } from "firebase-admin/firestore";
 
 import { Data, FakeDb } from "./helpers/fakeDb";
@@ -333,5 +333,35 @@ describe("trả lời người hỏi, bước 2: asks và pending_ask_count", ()
     expect(db.docs.get("unanswered/img_m9/asks/m9")).toMatchObject({ source: "image", question: "" });
     await store.recordUnanswered({ ...base, id: "noask" });
     expect(db.docs.get("unanswered/noask")?.pending_ask_count).toBe(0);
+  });
+});
+
+describe("danh sách hỗ trợ", () => {
+  it("saveMenuSession ghi đè theo nhóm (mã băm), có expire_at; getMenuSession đọc lại", async () => {
+    await store.saveMenuSession("zgr-1", ["a", "b"], NOW + 600_000);
+    await store.saveMenuSession("zgr-1", ["c"], NOW + 1000);
+    const id = menuSessionId("zgr-1");
+    expect(id).toMatch(/^[0-9a-f]{32}$/);
+    expect(db.docs.get(`menu_sessions/${id}`)).toEqual({
+      chat_id: "zgr-1", slugs: ["c"], created_at: "SERVER_TS", expire_at: { __ms: NOW + 1000 },
+    });
+    // Firestore thật trả Timestamp có toMillis().
+    db.docs.set(`menu_sessions/${id}`, { slugs: ["c", 5], expire_at: { toMillis: () => NOW + 1000 } });
+    expect(await store.getMenuSession("zgr-1")).toEqual({ slugs: ["c"], expireAtMs: NOW + 1000 });
+    expect(await store.getMenuSession("zgr-khac")).toBeNull();
+  });
+
+  it("recordMenuShown tăng menu_shown; recordDailyStat menuPick tăng menu_picked", async () => {
+    await store.recordMenuShown("2026-11-16");
+    await store.recordMenuShown("2026-11-16");
+    await store.recordDailyStat("2026-11-16", { outcome: "answered", aiError: false, slug: "a", menuPick: true });
+    expect(db.docs.get("stats_daily/2026-11-16")).toMatchObject({ menu_shown: 2, menu_picked: 1, answered: 1, questions: 1 });
+  });
+
+  it("toKbItem đọc topic", async () => {
+    db.docs.set("kb_items/a", { title: "A", topic: " Chữ ký ", answer: "x", status: "approved" });
+    db.docs.set("kb_items/b", { title: "B", answer: "y", status: "approved" });
+    const items = await store.getApprovedItems();
+    expect(items.map((i) => i.topic)).toEqual(["Chữ ký", undefined]);
   });
 });

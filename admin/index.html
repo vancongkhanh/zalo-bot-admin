@@ -196,8 +196,27 @@ const BOT_DEFAULTS = {
   bot_mention_name: "Bot TTHC Đảng",
   // Thêm câu gợi ý từ Lịch sử: dưới ngưỡng này hộp thoại cảnh báo vàng (không ảnh hưởng bot).
   suggestion_warn_confidence: 0.85,
+  // Danh sách hỗ trợ (functions/src/menu.ts).
+  menu_enabled: false,
+  menu_intro: "Bot có thể hỗ trợ anh/chị các nội dung sau:",
+  menu_ttl_minutes: 10,
 };
 const MAX_IMAGE_AI_LIMIT = 10000;
+// Danh sách hỗ trợ: giống config.ts và menu.ts của bot.
+const MAX_MENU_INTRO_CHARS = 500;
+const MAX_MENU_SLUGS = 50;
+const MENU_AUTO_MAX = 20;
+const MENU_TITLE_MAX_CHARS = 80;
+const MENU_TTL_MIN = 1;
+const MENU_TTL_MAX = 120;
+const MENU_REASON_LABELS = {
+  empty: "Chỉ gọi tên bot",
+  greeting: "Chỉ chào",
+  generic: "Câu chung chung",
+  ai_vague: "Câu ngắn, AI không chọn được mục",
+  pick_expired: "Chọn số khi danh sách đã hết hạn",
+  pick_invalid: "Số không có trong danh sách",
+};
 const MAX_IMAGE_QUOTA_MESSAGE_CHARS = 500;
 // USD / 1 triệu token, giống scripts/kb/lib/eval.mjs.
 const PRICES = {
@@ -590,6 +609,14 @@ function settingsFromConfig(raw) {
         ? r.suggestion_warn_confidence
         : BOT_DEFAULTS.suggestion_warn_confidence,
     ),
+    menu_enabled: typeof r.menu_enabled === "boolean" ? r.menu_enabled : BOT_DEFAULTS.menu_enabled,
+    menu_intro: typeof r.menu_intro === "string" && r.menu_intro.trim() ? r.menu_intro : BOT_DEFAULTS.menu_intro,
+    menu_slugs: Array.isArray(r.menu_slugs) ? r.menu_slugs.filter((x) => typeof x === "string" && SLUG_PATTERN.test(x)) : [],
+    menu_ttl_minutes: String(
+      Number.isInteger(r.menu_ttl_minutes) && r.menu_ttl_minutes >= MENU_TTL_MIN && r.menu_ttl_minutes <= MENU_TTL_MAX
+        ? r.menu_ttl_minutes
+        : BOT_DEFAULTS.menu_ttl_minutes,
+    ),
     chats: ids.map((id) => ({ id, label: typeof labels[id] === "string" ? labels[id] : "" })),
   };
 }
@@ -649,6 +676,18 @@ function validateSettings(f) {
   if (ids.length > 50) errors.push("Tối đa 50 nhóm");
   const provider = f.ai_provider ?? BOT_DEFAULTS.ai_provider;
   if (provider !== "anthropic" && provider !== "gemini") errors.push("Nhà cung cấp AI không hợp lệ");
+  const menuIntro = cleanText(f.menu_intro ?? BOT_DEFAULTS.menu_intro);
+  if (!menuIntro) errors.push("Câu mở đầu danh sách hỗ trợ trống");
+  else if (charLength(menuIntro) > MAX_MENU_INTRO_CHARS) {
+    errors.push(`Câu mở đầu danh sách hỗ trợ tối đa ${MAX_MENU_INTRO_CHARS} ký tự`);
+  }
+  const ttlText = String(f.menu_ttl_minutes ?? BOT_DEFAULTS.menu_ttl_minutes).trim();
+  const menuTtl = Number(ttlText);
+  if (!/^\d+$/.test(ttlText) || menuTtl < MENU_TTL_MIN || menuTtl > MENU_TTL_MAX) {
+    errors.push(`Thời gian chờ chọn số phải là số nguyên từ ${MENU_TTL_MIN} đến ${MENU_TTL_MAX} phút`);
+  }
+  const menuSlugs = [...new Set((f.menu_slugs ?? []).filter((x) => typeof x === "string" && SLUG_PATTERN.test(x)))];
+  if (menuSlugs.length > MAX_MENU_SLUGS) errors.push(`Danh sách hỗ trợ tối đa ${MAX_MENU_SLUGS} mục`);
   if (errors.length) return { data: null, errors };
   return {
     data: {
@@ -667,9 +706,47 @@ function validateSettings(f) {
       suggestion_warn_confidence: suggestionWarn,
       allowed_chat_ids: ids,
       chat_labels: labels,
+      menu_enabled: !!(f.menu_enabled ?? BOT_DEFAULTS.menu_enabled),
+      menu_intro: menuIntro,
+      menu_slugs: menuSlugs,
+      menu_ttl_minutes: menuTtl,
     },
     errors,
   };
+}
+
+/**
+ * Xem trước danh sách hỗ trợ, cùng cách bot dựng (functions/src/menu.ts, chưa cắt theo 2.000 ký tự).
+ * @param {Map<string, object>} kb  kb_items (slug → dữ liệu); chỉ dùng mục approved.
+ */
+function menuPreview(kb, slugs, intro, botName) {
+  const approved = [...kb.entries()]
+    .filter(([, d]) => d?.status === "approved" && oneLine(d.title))
+    .map(([slug, d]) => ({ slug, title: oneLine(d.title), topic: oneLine(d.topic ?? "") }));
+  let chosen;
+  if (slugs.length) {
+    const by = new Map(approved.map((i) => [i.slug, i]));
+    chosen = [...new Set(slugs)].filter((s) => by.has(s)).map((s) => by.get(s)).slice(0, MAX_MENU_SLUGS);
+  } else {
+    chosen = approved
+      .sort((a, b) => a.topic.localeCompare(b.topic, "vi") || a.title.localeCompare(b.title, "vi") || a.slug.localeCompare(b.slug))
+      .slice(0, MENU_AUTO_MAX);
+  }
+  const lines = [];
+  let topic = null;
+  chosen.forEach((it, i) => {
+    if (it.topic && it.topic !== topic) {
+      if (lines.length) lines.push("");
+      lines.push(`[${it.topic}]`);
+    }
+    topic = it.topic;
+    const t = [...it.title];
+    const title = t.length <= MENU_TITLE_MAX_CHARS ? it.title : `${t.slice(0, MENU_TITLE_MAX_CHARS - 1).join("").trimEnd()}…`;
+    lines.push(`${i + 1}. ${title}`);
+  });
+  const footer = `Nhắn @${botName} kèm số (ví dụ: @${botName} 1) để xem hướng dẫn.`;
+  const text = [cleanText(intro), lines.join("\n"), footer].filter(Boolean).join("\n\n");
+  return { text, slugs: chosen.map((i) => i.slug), length: charLength(text) };
 }
 
 function dayKey(date, timeZone = TIMEZONE) {
@@ -729,13 +806,16 @@ function statsDayLabel(day, withYear) {
 function summarizeStats(docs, days) {
   const byId = new Map(docs.map((d) => [d.id, d.data ?? {}]));
   const num = (v) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
-  const totals = { questions: 0, answered: 0, handoff: 0, ai_errors: 0, image_questions: 0, text_matched: 0 };
+  const totals = {
+    questions: 0, answered: 0, handoff: 0, ai_errors: 0, image_questions: 0, text_matched: 0, menu_shown: 0, menu_picked: 0,
+  };
   const hits = new Map();
   const rows = days.map((day) => {
     const d = byId.get(day) ?? {};
     const row = {
       day, questions: num(d.questions), answered: num(d.answered), handoff: num(d.handoff), ai_errors: num(d.ai_errors),
       image_questions: num(d.image_questions), text_matched: num(d.text_matched),
+      menu_shown: num(d.menu_shown), menu_picked: num(d.menu_picked),
     };
     for (const k of Object.keys(totals)) totals[k] += row[k];
     for (const [slug, v] of Object.entries(d.item_hits ?? {})) hits.set(slug, (hits.get(slug) ?? 0) + num(v));
@@ -885,12 +965,13 @@ const HISTORY_KINDS = [
   ["all", "Tất cả"],
   ["answered", "Trả lời được"],
   ["handoff", "Chuyển ca"],
+  ["menu", "Hiện danh sách"],
   ["error", "Lỗi"],
   ["silent", "Bot không trả lời"],
   ["admin", "Admin trả lời"],
 ];
 /** Kết quả có gọi tên bot, cộng tin admin gửi từ trang quản trị (Trả lời người hỏi). */
-const HISTORY_OUTCOMES = ["answered", "replied", "handoff", "error", "admin_reply"];
+const HISTORY_OUTCOMES = ["answered", "replied", "handoff", "menu", "error", "admin_reply"];
 const HISTORY_RANGES = [
   ["today", "Hôm nay"],
   ["7", "7 ngày"],
@@ -908,6 +989,7 @@ function historyClauses(kind) {
   const silent = ["ignore_reason", SILENT_REASONS];
   if (kind === "answered") return [answered];
   if (kind === "handoff") return [handoff];
+  if (kind === "menu") return [["outcome", ["menu"]]];
   if (kind === "error") return [["outcome", ["error"]], ["send_ok", [false]]];
   if (kind === "silent") return [silent];
   if (kind === "admin") return [["outcome", ["admin_reply"]]];
@@ -945,6 +1027,7 @@ function historyStatus(c) {
   if (c.outcome === "error" || c.send_ok === false) return { key: "error", label: "Lỗi gửi tin", cls: "bad" };
   if (c.outcome === "answered" || c.outcome === "replied") return { key: "answered", label: "Trả lời được", cls: "ok" };
   if (c.outcome === "handoff") return { key: "handoff", label: "Chuyển ca", cls: "warn" };
+  if (c.outcome === "menu") return { key: "menu", label: "Hiện danh sách", cls: "muted" };
   return { key: "silent", label: "Bot không trả lời", cls: "muted" };
 }
 
@@ -954,7 +1037,7 @@ function matchesKind(c, kind) {
 }
 
 function historySummary(rows) {
-  const out = { total: 0, answered: 0, handoff: 0, error: 0, silent: 0, admin: 0, image: 0 };
+  const out = { total: 0, answered: 0, handoff: 0, menu: 0, error: 0, silent: 0, admin: 0, image: 0 };
   for (const c of rows) {
     out.total++;
     out[historyStatus(c).key]++;
@@ -1274,6 +1357,9 @@ function confidenceLabel(c) {
 
 /** Dòng "Cách chọn mục" ở thẻ Lịch sử: so khớp chữ hoặc dịch vụ AI đã dùng; tin cũ không có thì null. */
 function matchSourceText(c) {
+  if (c?.match_source === "menu") {
+    return `Người dùng chọn số ${c.menu_pick ?? "?"} trong danh sách hỗ trợ (không gọi AI)`;
+  }
   if (c?.match_source === "text") {
     const s = typeof c.text_match_score === "number" ? `, điểm ${c.text_match_score.toFixed(2)}` : "";
     return `So khớp chữ với cách hỏi trong kho (AI lỗi hoặc hết lượt${s})`;
@@ -1795,7 +1881,7 @@ function drawHistory(notice) {
     const rows = filterHistory(hist.rows, hist.q);
     const t = historySummary(rows);
     summaryBox.textContent = `${fmtNum.format(t.total)} lần hỗ trợ${hist.done ? "" : " (đã tải " +
-      fmtNum.format(hist.rows.length) + ", còn nữa)"}: ${t.answered} trả lời được, ${t.handoff} chuyển ca, ` +
+      fmtNum.format(hist.rows.length) + ", còn nữa)"}: ${t.answered} trả lời được, ${t.handoff} chuyển ca, ${t.menu} hiện danh sách, ` +
       `${t.error} lỗi, ${t.silent} bot không trả lời, ${t.admin} admin trả lời; ${t.image} tin ảnh.`;
     const slice = pageSlice(rows, hist.page, hist.size);
     hist.page = slice.page;
@@ -1897,6 +1983,7 @@ function historyCard(c) {
     : h("div", { class: "kv" }, h("span", { class: "muted" }, label), h("span", {}, value)));
   const reasonText = c.outcome === "ignored"
     ? SILENT_LABELS[c.ignore_reason] ?? c.ignore_reason
+    : c.outcome === "menu" && c.menu_reason ? MENU_REASON_LABELS[c.menu_reason] ?? c.menu_reason
     : c.reason ? REASON_LABELS[c.reason] ?? c.reason : null;
 
   const card = h("div", { class: "card hist" },
@@ -3170,6 +3257,9 @@ async function renderStats() {
       tile("Trả lời bằng so khớp chữ", fmtNum.format(s.totals.text_matched ?? 0),
         h("span", { class: "muted" }, "khi AI lỗi hoặc hết lượt; đã tính trong tự trả lời")),
       tile("Câu hỏi bằng ảnh", fmtNum.format(s.totals.image_questions)),
+      tile("Hiện danh sách hỗ trợ", fmtNum.format(s.totals.menu_shown ?? 0),
+        h("span", { class: "muted" },
+          `chọn số được trả lời: ${fmtNum.format(s.totals.menu_picked ?? 0)} (đã tính trong tự trả lời)`)),
     ),
     h("p", { class: "muted" },
       `${days.length} ngày, từ ${statsDayLabel(days[0], true)} đến ${statsDayLabel(days.at(-1), true)}. `,
@@ -3228,6 +3318,10 @@ async function renderSettings(notice) {
   const f = structuredClone(before);
   const errBox = h("div");
   const chatsBox = h("div");
+  const kb = await loadKb().catch(() => new Map());
+  const botName = typeof raw.bot_mention_name === "string" && raw.bot_mention_name.trim()
+    ? raw.bot_mention_name.trim()
+    : BOT_DEFAULTS.bot_mention_name;
 
   const drawChats = () => {
     chatsBox.replaceChildren(
@@ -3289,6 +3383,78 @@ async function renderSettings(notice) {
   const imageQuota = h("textarea", { rows: 2, value: f.image_quota_message });
   imageQuota.addEventListener("input", () => (f.image_quota_message = imageQuota.value));
 
+  // Danh sách hỗ trợ.
+  const menuOn = h("input", { type: "checkbox", checked: f.menu_enabled, onchange: (e) => (f.menu_enabled = e.target.checked) });
+  const menuIntro = h("textarea", { rows: 2, value: f.menu_intro });
+  const menuTtl = h("input", {
+    type: "number", min: MENU_TTL_MIN, max: MENU_TTL_MAX, step: 1, value: f.menu_ttl_minutes, style: "max-width:140px",
+  });
+  menuTtl.addEventListener("input", () => (f.menu_ttl_minutes = menuTtl.value));
+  const menuBox = h("div");
+  const menuPreviewBox = h("div", { class: "quote", style: "margin:6px 0 0" });
+  const menuInfo = h("div", { class: "count" });
+  const itemTitle = (slug) => {
+    const d = kb.get(slug);
+    if (!d) return `(mục đã xóa) ${slug}`;
+    const t = `${oneLine(d.title) || slug}${d.topic ? ` · ${oneLine(d.topic)}` : ""}`;
+    return d.status === "approved" ? t : `${t} (chưa duyệt, bot bỏ qua)`;
+  };
+  const drawMenuPreview = () => {
+    const p = menuPreview(kb, f.menu_slugs, f.menu_intro, botName);
+    menuPreviewBox.textContent = p.slugs.length ? p.text : "(Chưa có mục đã duyệt nào: bot sẽ không gửi danh sách.)";
+    menuInfo.textContent = `${p.slugs.length} mục, ${fmtNum.format(p.length)}/2.000 ký tự`
+      + (p.length > 2000 ? ": quá dài, bot sẽ bỏ bớt mục cuối" : "");
+    menuInfo.className = p.length > 2000 ? "count over" : "count";
+  };
+  menuIntro.addEventListener("input", () => {
+    f.menu_intro = menuIntro.value;
+    drawMenuPreview();
+  });
+  const drawMenu = () => {
+    const move = (i, d) => {
+      const j = i + d;
+      if (j < 0 || j >= f.menu_slugs.length) return;
+      [f.menu_slugs[i], f.menu_slugs[j]] = [f.menu_slugs[j], f.menu_slugs[i]];
+      drawMenu();
+    };
+    const available = [...kb.entries()]
+      .filter(([slug, d]) => d?.status === "approved" && !f.menu_slugs.includes(slug))
+      .sort(([, a], [, b]) => (a.topic ?? "").localeCompare(b.topic ?? "", "vi") || (a.title ?? "").localeCompare(b.title ?? "", "vi"));
+    const picker = h("select", { class: "grow", style: "max-width:480px" },
+      h("option", { value: "" }, available.length ? "Chọn mục đã duyệt để thêm…" : "Đã thêm hết mục đã duyệt"),
+      ...available.map(([slug]) => h("option", { value: slug }, itemTitle(slug))));
+    const add = () => {
+      if (!picker.value || f.menu_slugs.length >= MAX_MENU_SLUGS) return;
+      f.menu_slugs.push(picker.value);
+      drawMenu();
+    };
+    const addAll = () => {
+      const p = menuPreview(kb, [], f.menu_intro, botName);
+      f.menu_slugs = p.slugs;
+      drawMenu();
+    };
+    menuBox.replaceChildren(
+      f.menu_slugs.length
+        ? h("ol", { style: "margin:4px 0 8px;padding-left:22px" }, ...f.menu_slugs.map((slug, i) => h("li", { style: "margin-bottom:4px" },
+          h("div", { class: "row", style: "gap:6px" },
+            h("span", { class: "grow" }, itemTitle(slug)),
+            h("button", { class: "btn", type: "button", title: "Lên", disabled: i === 0, onclick: () => move(i, -1) }, "↑"),
+            h("button", { class: "btn", type: "button", title: "Xuống", disabled: i === f.menu_slugs.length - 1,
+              onclick: () => move(i, 1) }, "↓"),
+            h("button", { class: "btn danger", type: "button", onclick: () => { f.menu_slugs.splice(i, 1); drawMenu(); } }, "Bỏ"),
+          ))))
+        : h("p", { class: "muted" },
+          `Chưa chọn mục: bot dùng mọi mục đã duyệt (tối đa ${MENU_AUTO_MAX}), xếp theo nhóm rồi tiêu đề.`),
+      h("div", { class: "row", style: "gap:6px" }, picker,
+        h("button", { class: "btn", type: "button", onclick: add }, "+ Thêm"),
+        f.menu_slugs.length
+          ? h("button", { class: "btn", type: "button", onclick: () => { f.menu_slugs = []; drawMenu(); } }, "Bỏ hết (dùng tự động)")
+          : h("button", { class: "btn", type: "button", onclick: addAll }, "Bắt đầu từ danh sách tự động")),
+    );
+    drawMenuPreview();
+  };
+  drawMenu();
+
   const save = async () => {
     const { data, errors } = validateSettings(f);
     errBox.replaceChildren();
@@ -3301,6 +3467,9 @@ async function renderSettings(notice) {
       warns.push(data.ai_provider === "gemini"
         ? "Đổi sang Gemini: câu hỏi và ảnh sẽ gửi cho Google. Ở gói miễn phí Google có thể dùng dữ liệu này để cải thiện sản phẩm. Cần đã đặt secret GEMINI_API_KEY."
         : "Đổi sang Claude: cần khóa ANTHROPIC_API_KEY còn hạn, có tính phí.");
+    }
+    if (data.menu_enabled && !before.menu_enabled) {
+      warns.push("Bật danh sách hỗ trợ: tin chỉ gọi tên bot, chỉ chào hoặc chung chung sẽ nhận danh sách mục đánh số (mỗi lần tính 1 tin).");
     }
     if (data.image_ai_enabled && !before.image_ai_enabled) {
       warns.push(`Bật đọc ảnh: ảnh có gọi tên bot sẽ được gửi cho dịch vụ AI (${data.ai_provider === "gemini" ? "Google" : "Anthropic"}) để đọc; bot không lưu ảnh.`
@@ -3339,6 +3508,25 @@ async function renderSettings(notice) {
       h("label", { class: "f" }, "Ngưỡng cảnh báo khi thêm câu gợi ý",
         h("span", { class: "hint" }, " 0-1; ở tab Lịch sử, bot chọn mục với độ tin cậy dưới ngưỡng thì hộp thoại cảnh báo vàng; không ảnh hưởng bot")),
       suggestWarn,
+    ),
+    h("div", { class: "card" },
+      h("h3", { style: "margin-top:0" }, "Danh sách hỗ trợ"),
+      h("p", { class: "muted" },
+        `Người dùng chỉ nhắn @${botName}, chỉ chào, hoặc hỏi chung chung (ví dụ "cho em hỏi chút", "hướng dẫn với") `,
+        "thì bot gửi danh sách các mục đánh số, không gọi AI. Câu ngắn mà AI không chọn được mục cũng nhận danh sách thay tin chuyển ca. ",
+        `Người trong nhóm nhắn @${botName} kèm số (ví dụ "@${botName} 3") để nhận nguyên văn câu trả lời đã duyệt của mục đó.`),
+      h("label", { class: "row f" }, menuOn, "Bật danh sách hỗ trợ (menu_enabled)"),
+      h("label", { class: "f" }, "Câu mở đầu", h("span", { class: "hint" }, ` tối đa ${MAX_MENU_INTRO_CHARS} ký tự`)),
+      menuIntro,
+      h("label", { class: "f" }, "Thời gian chờ chọn số (phút)",
+        h("span", { class: "hint" }, ` ${MENU_TTL_MIN}-${MENU_TTL_MAX}; hết hạn thì nhắn số sẽ nhận lại danh sách mới`)),
+      menuTtl,
+      h("label", { class: "f" }, "Mục trong danh sách và thứ tự",
+        h("span", { class: "hint" }, ` tối đa ${MAX_MENU_SLUGS} mục; dòng [nhóm] hiện mỗi khi nhóm đổi`)),
+      menuBox,
+      h("label", { class: "f" }, "Xem trước"),
+      menuPreviewBox,
+      menuInfo,
     ),
     h("div", { class: "card" },
       h("h3", { style: "margin-top:0" }, "Đọc ảnh người dùng gửi"),

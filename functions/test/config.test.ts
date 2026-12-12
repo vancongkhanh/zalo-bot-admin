@@ -140,3 +140,23 @@ describe("parseConfig: max_images_per_answer (bước E)", () => {
     }
   });
 });
+
+describe("parseConfig: danh sách hỗ trợ", () => {
+  it("mặc định tắt, 10 phút, chưa chọn mục", () => {
+    expect(parseConfig({}).config).toMatchObject({ menuEnabled: false, menuTtlMinutes: 10, menuSlugs: [] });
+    expect(DEFAULT_CONFIG.menuIntro).toBeTruthy();
+  });
+
+  it("đọc menu_enabled, menu_intro, menu_slugs, menu_ttl_minutes; giá trị sai thì mặc định kèm cảnh báo", () => {
+    const ok = parseConfig({ menu_enabled: true, menu_intro: " Chọn: ", menu_slugs: ["ky-so", "a-b"], menu_ttl_minutes: 30 });
+    expect(ok.config).toMatchObject({ menuEnabled: true, menuIntro: "Chọn:", menuSlugs: ["ky-so", "a-b"], menuTtlMinutes: 30 });
+    expect(ok.warnings).toEqual([]);
+    const bad = parseConfig({ menu_enabled: "x", menu_intro: "", menu_slugs: "ky-so", menu_ttl_minutes: 0 });
+    expect(bad.config).toMatchObject({ menuEnabled: false, menuIntro: DEFAULT_CONFIG.menuIntro, menuSlugs: [], menuTtlMinutes: 10 });
+    expect(bad.warnings).toHaveLength(4);
+    expect(parseConfig({ menu_ttl_minutes: 121 }).config.menuTtlMinutes).toBe(10);
+    const mixed = parseConfig({ menu_slugs: ["ky-so", "Sai Slug", 3] });
+    expect(mixed.config.menuSlugs).toEqual(["ky-so"]);
+    expect(mixed.warnings).toHaveLength(1);
+  });
+});

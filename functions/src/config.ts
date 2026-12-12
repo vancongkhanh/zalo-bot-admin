@@ -52,6 +52,15 @@ export interface BotConfig {
   imageTextEnabled: boolean;
   /** Tên dễ nhớ của nhóm (`chat_labels`, màn Cài đặt). Chỉ để hiển thị, không bao giờ dùng để chọn nhóm gửi. */
   chatLabels: Record<string, string>;
+  // Danh sách hỗ trợ (menu.ts)
+  /** Câu trống, chỉ lời chào hoặc chung chung: gửi danh sách mục đánh số; "@bot 3" trả lời mục 3. */
+  menuEnabled: boolean;
+  /** Câu mở đầu danh sách. */
+  menuIntro: string;
+  /** Mục và thứ tự trong danh sách; rỗng = mọi mục đã duyệt (tối đa 20) theo chủ đề. */
+  menuSlugs: string[];
+  /** Danh sách còn hiệu lực để chọn số trong bao nhiêu phút. */
+  menuTtlMinutes: number;
 }
 
 export const DEFAULT_CONFIG: BotConfig = {
@@ -76,6 +85,10 @@ export const DEFAULT_CONFIG: BotConfig = {
   imageSummaryEnabled: true,
   imageTextEnabled: true,
   chatLabels: {},
+  menuEnabled: false,
+  menuIntro: "Bot có thể hỗ trợ anh/chị các nội dung sau:",
+  menuSlugs: [],
+  menuTtlMinutes: 10,
 };
 
 /** Giới hạn an toàn cho các trường bước C (hàm có timeout 60 giây). */
@@ -88,6 +101,11 @@ export const MAX_IMAGES_PER_ITEM = 10;
 /** Bước F: giới hạn các trường đọc ảnh. */
 export const MAX_IMAGE_AI_LIMIT = 10000;
 export const MAX_IMAGE_QUOTA_MESSAGE_CHARS = 500;
+/** Danh sách hỗ trợ. */
+export const MAX_MENU_INTRO_CHARS = 500;
+export const MAX_MENU_SLUGS = 50;
+export const MENU_TTL_RANGE = { min: 1, max: 120 } as const;
+const SLUG_PATTERN = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 
 /** Tỷ lệ hạn mức để ghi cảnh báo. */
 export const QUOTA_WARNING_RATIO = 0.8;
@@ -244,6 +262,31 @@ export function parseConfig(raw: Record<string, unknown> | undefined): {
     );
   } else if (labels !== undefined) {
     warnings.push("chat_labels không phải map");
+  }
+
+  if (typeof raw.menu_enabled === "boolean") config.menuEnabled = raw.menu_enabled;
+  else if (raw.menu_enabled !== undefined) warnings.push("menu_enabled không phải boolean");
+
+  const intro = raw.menu_intro;
+  if (typeof intro === "string" && intro.trim() && Array.from(intro.trim()).length <= MAX_MENU_INTRO_CHARS) {
+    config.menuIntro = intro.trim();
+  } else if (intro !== undefined) {
+    warnings.push("menu_intro trống hoặc quá dài");
+  }
+
+  const menuSlugs = raw.menu_slugs;
+  if (Array.isArray(menuSlugs) && menuSlugs.length <= MAX_MENU_SLUGS) {
+    config.menuSlugs = menuSlugs.filter((x): x is string => typeof x === "string" && SLUG_PATTERN.test(x));
+    if (config.menuSlugs.length !== menuSlugs.length) warnings.push("menu_slugs có phần tử không phải slug, đã bỏ");
+  } else if (menuSlugs !== undefined) {
+    warnings.push(`menu_slugs phải là mảng tối đa ${MAX_MENU_SLUGS} slug`);
+  }
+
+  const ttl = raw.menu_ttl_minutes;
+  if (typeof ttl === "number" && Number.isInteger(ttl) && ttl >= MENU_TTL_RANGE.min && ttl <= MENU_TTL_RANGE.max) {
+    config.menuTtlMinutes = ttl;
+  } else if (ttl !== undefined) {
+    warnings.push(`menu_ttl_minutes phải là số nguyên từ ${MENU_TTL_RANGE.min} đến ${MENU_TTL_RANGE.max}`);
   }
 
   return { config, warnings };

@@ -169,6 +169,7 @@ service cloud.firestore {
                               'image_summary_enabled', 'image_text_enabled',
                               'suggestion_warn_confidence',
                               'ai_provider', 'text_match_enabled',
+                              'menu_enabled', 'menu_intro', 'menu_slugs', 'menu_ttl_minutes',
                               'updated_at', 'updated_by'])
         && request.resource.data.updated_at == request.time
         && request.resource.data.updated_by == adminEmail()
@@ -208,12 +209,21 @@ service cloud.firestore {
                 && request.resource.data.monthly_image_ai_limit <= 10000))
         && (!('image_quota_message' in request.resource.data)
             || isStr(request.resource.data.image_quota_message, 1, 500))
+        // Danh sách hỗ trợ: bật/tắt, câu mở đầu, mục và thứ tự (tối đa 50 slug), phút còn hiệu lực.
+        && (!('menu_enabled' in request.resource.data) || request.resource.data.menu_enabled is bool)
+        && (!('menu_intro' in request.resource.data) || isStr(request.resource.data.menu_intro, 1, 500))
+        && (!('menu_slugs' in request.resource.data)
+            || (request.resource.data.menu_slugs is list && request.resource.data.menu_slugs.size() <= 50))
+        && (!('menu_ttl_minutes' in request.resource.data)
+            || (request.resource.data.menu_ttl_minutes is int
+                && request.resource.data.menu_ttl_minutes >= 1
+                && request.resource.data.menu_ttl_minutes <= 120))
         && (!('chat_labels' in request.resource.data)
             || (request.resource.data.chat_labels is map
                 && request.resource.data.chat_labels.size() <= 50));
       allow create, delete: if false;
     }
 
-    // processed_events, eval_testset, fx_rates và mọi thứ khác: không mở cho client.
+    // processed_events, menu_sessions, eval_testset, fx_rates và mọi thứ khác: không mở cho client.
   }
 }

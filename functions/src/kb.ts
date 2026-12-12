@@ -20,6 +20,8 @@ export interface KbImage {
 export interface KbItem {
   slug: string;
   title: string;
+  /** Chủ đề (nhóm) của mục; dùng để nhóm danh sách hỗ trợ. Thiếu hoặc trống = không nhóm. */
+  topic?: string;
   questions: string[];
   answer: string;
   links: KbLink[];
@@ -59,7 +61,8 @@ export function toKbItem(slug: string, data: Record<string, unknown>): KbItem | 
         })
         .slice(0, MAX_ITEM_IMAGES)
     : [];
-  return { slug, title, questions, answer, links, images };
+  const topic = typeof data.topic === "string" ? data.topic.trim() : "";
+  return { slug, title, ...(topic ? { topic } : {}), questions, answer, links, images };
 }
 
 const charLen = (s: string) => Array.from(s).length;

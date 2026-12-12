@@ -3,7 +3,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { BotConfig, DEFAULT_CONFIG } from "../src/config";
 import type { KbItem } from "../src/kb";
 import type { AiClient } from "../src/selector";
-import type { AiCallRecord, AskInput, ConversationRecord, DailyStat, Store, UnansweredInput } from "../src/store";
+import type { AiCallRecord, AskInput, ConversationRecord, DailyStat, MenuSession, Store, UnansweredInput } from "../src/store";
 import type { FetchedImage } from "../src/imageFetch";
 import { handleWebhook, Logger, MAX_PHOTO_URL_CHARS, redactBody, storablePhotoUrl, WebhookDeps } from "../src/webhook";
 import type { ZaloClient, ZaloResult } from "../src/zaloClient";
@@ -107,6 +107,19 @@ class FakeStore implements Store {
     const prev = this.unanswered.get(input.id);
     this.unanswered.set(input.id, { ...input, count: (prev?.count ?? 0) + 1 });
     if (input.ask) this.asks.push({ ...input.ask, unansweredId: input.id });
+  }
+  menuSessions = new Map<string, MenuSession>();
+  menuShown: string[] = [];
+  async saveMenuSession(chatId: string, slugs: string[], expireAtMs: number) {
+    this.calls.push("saveMenuSession");
+    this.menuSessions.set(chatId, { slugs, expireAtMs });
+  }
+  async getMenuSession(chatId: string) {
+    this.calls.push("getMenuSession");
+    return this.menuSessions.get(chatId) ?? null;
+  }
+  async recordMenuShown(day: string) {
+    this.menuShown.push(day);
   }
 }
 
@@ -1151,5 +1164,184 @@ describe("dịch vụ AI và so khớp chữ dự phòng", () => {
     await ask("@Bot TTHC Đảng ký số thế nào");
     expect(zalo.sendMessage).toHaveBeenCalledWith(GROUP, DEFAULT_CONFIG.handoffMessage);
     expect(store.conversations.get("FAKEMSG00000000000001")?.match_source).toBeUndefined();
+  });
+});
+
+// ---------- Danh sách hỗ trợ ----------
+
+const MENU_KB: KbItem[] = [
+  { slug: "ky-so", title: "Ký số", topic: "Chữ ký", questions: ["ký số thế nào"], answer: "Vào mục Ký số, chọn chứng thư.", links: [] },
+  { slug: "doi-mat-khau", title: "Đổi mật khẩu", topic: "Tài khoản", questions: ["đổi mật khẩu"], answer: "Vào Hồ sơ > Đổi mật khẩu.", links: [] },
+  { slug: "cau-hinh-chu-ky", title: "Cấu hình chữ ký", topic: "Chữ ký", questions: ["cấu hình chữ ký"], answer: "Vào Cấu hình > Chữ ký.", links: [] },
+];
+const MENU_TEXT =
+  "Bot có thể hỗ trợ anh/chị các nội dung sau:\n\n[Chữ ký]\n1. Cấu hình chữ ký\n2. Ký số\n\n[Tài khoản]\n3. Đổi mật khẩu\n\n" +
+  "Nhắn @Bot TTHC Đảng kèm số (ví dụ: @Bot TTHC Đảng 1) để xem hướng dẫn.";
+
+function setupMenu(cfg: Partial<BotConfig> = {}, aiImpl?: () => Promise<Anthropic.Message>) {
+  setup();
+  store.config = { ...store.config, menuEnabled: true, ...cfg };
+  store.items = MENU_KB;
+  const create = vi.fn(aiImpl ?? (async () => aiReply('{"slug":null,"confidence":0.9}')));
+  deps.getAiClient = () => ({ messages: { create } }) as AiClient;
+  return create;
+}
+
+describe("danh sách hỗ trợ", () => {
+  it("chỉ @bot → gửi danh sách nhóm theo chủ đề, lưu cho nhóm 10 phút, không gọi AI", async () => {
+    const create = setupMenu({ aiEnabled: true });
+    await ask("@Bot TTHC Đảng");
+    expect(zalo.sendMessage).toHaveBeenCalledWith(GROUP, MENU_TEXT);
+    expect(create).not.toHaveBeenCalled();
+    const s = store.menuSessions.get(GROUP)!;
+    expect(s.slugs).toEqual(["cau-hinh-chu-ky", "ky-so", "doi-mat-khau"]);
+    expect(s.expireAtMs).toBeGreaterThan(NOW + 10 * 60_000 - 1000);
+    expect(s.expireAtMs).toBeLessThan(NOW + 10 * 60_000 + 1000);
+    expect(store.conversations.get("FAKEMSG00000000000001")).toMatchObject({
+      outcome: "menu", menu_reason: "empty", menu_size: 3, send_ok: true, reply_text: MENU_TEXT,
+    });
+    expect(store.menuShown).toEqual(["2026-11-16"]);
+    expect(store.daily).toEqual([]);
+    expect(store.unanswered.size).toBe(0);
+    expect(store.usage.get("2026-11")?.messages_sent).toBe(1);
+    expect(store.events.get("FAKEMSG00000000000001")).toBe("done");
+  });
+
+  it("lời chào và câu chung chung → danh sách, kể cả khi tắt AI", async () => {
+    setupMenu({ aiEnabled: false });
+    await ask("@Bot TTHC Đảng chào bot ạ", "m1");
+    await ask("@Bot TTHC Đảng cho em hỏi chút", "m2");
+    await ask("@Bot TTHC Đảng hướng dẫn với", "m3");
+    expect(store.conversations.get("m1")).toMatchObject({ outcome: "menu", menu_reason: "greeting" });
+    expect(store.conversations.get("m2")).toMatchObject({ outcome: "menu", menu_reason: "generic" });
+    expect(store.conversations.get("m3")).toMatchObject({ outcome: "menu", menu_reason: "generic" });
+  });
+
+  it("câu có nội dung cụ thể → đi AI như cũ", async () => {
+    const create = setupMenu({ aiEnabled: true }, async () => aiReply('{"slug":"ky-so","confidence":0.95}'));
+    await ask("@Bot TTHC Đảng hướng dẫn ký số");
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(store.conversations.get("FAKEMSG00000000000001")).toMatchObject({ outcome: "answered", matched_slug: "ky-so" });
+  });
+
+  it("chọn số còn hạn → gửi nguyên văn câu trả lời, không gọi AI, ghi match_source menu", async () => {
+    const create = setupMenu({ aiEnabled: true });
+    await ask("@Bot TTHC Đảng", "m1");
+    await ask("@Bot TTHC Đảng chọn số 3 ạ", "m2");
+    expect(zalo.sendMessage).toHaveBeenLastCalledWith(GROUP, "Vào Hồ sơ > Đổi mật khẩu.");
+    expect(create).not.toHaveBeenCalled();
+    expect(store.conversations.get("m2")).toMatchObject({
+      outcome: "answered", matched_slug: "doi-mat-khau", match_source: "menu", menu_pick: 3, reason: null, ai_provider: null,
+    });
+    expect(store.daily).toEqual([
+      { day: "2026-11-16", stat: { outcome: "answered", aiError: false, slug: "doi-mat-khau", menuPick: true } },
+    ]);
+    expect(store.hits).toEqual(["doi-mat-khau"]);
+  });
+
+  it("người khác trong nhóm cũng chọn được; chọn được nhiều lần", async () => {
+    setupMenu();
+    await ask("@Bot TTHC Đảng", "m1");
+    await ask("@Bot TTHC Đảng 1", "m2");
+    await ask("@Bot TTHC Đảng 2", "m3");
+    expect(store.conversations.get("m2")).toMatchObject({ matched_slug: "cau-hinh-chu-ky" });
+    expect(store.conversations.get("m3")).toMatchObject({ matched_slug: "ky-so" });
+  });
+
+  it("chọn số khi danh sách hết hạn hoặc chưa có → gửi lại danh sách", async () => {
+    setupMenu();
+    await ask("@Bot TTHC Đảng 2", "m1");
+    expect(store.conversations.get("m1")).toMatchObject({ outcome: "menu", menu_reason: "pick_expired", menu_pick: 2 });
+    store.menuSessions.set(GROUP, { slugs: ["ky-so"], expireAtMs: NOW - 1 });
+    await ask("@Bot TTHC Đảng 1", "m2");
+    expect(store.conversations.get("m2")).toMatchObject({ outcome: "menu", menu_reason: "pick_expired" });
+  });
+
+  it("số ngoài danh sách, hoặc mục đã thôi duyệt → gửi lại danh sách", async () => {
+    setupMenu();
+    await ask("@Bot TTHC Đảng", "m1");
+    await ask("@Bot TTHC Đảng 9", "m2");
+    expect(store.conversations.get("m2")).toMatchObject({ outcome: "menu", menu_reason: "pick_invalid", menu_pick: 9 });
+    store.menuSessions.set(GROUP, { slugs: ["muc-da-an"], expireAtMs: NOW + 600_000 });
+    await ask("@Bot TTHC Đảng 1", "m3");
+    expect(store.conversations.get("m3")).toMatchObject({ outcome: "menu", menu_reason: "pick_invalid" });
+  });
+
+  it("AI không chọn được mục, câu ngắn → danh sách thay chuyển ca, không ghi unanswered", async () => {
+    setupMenu({ aiEnabled: true }, async () =>
+      aiReply('{"slug":null,"confidence":0.8,"hieu_la":"Hỏi chung","muc_gan_nhat":null}'));
+    await ask("@Bot TTHC Đảng phần mềm lỗi");
+    expect(zalo.sendMessage).toHaveBeenCalledWith(GROUP, MENU_TEXT);
+    expect(store.unanswered.size).toBe(0);
+    expect(store.daily).toEqual([]);
+    expect(store.aiCalls).toBe(1);
+    expect(store.conversations.get("FAKEMSG00000000000001")).toMatchObject({
+      outcome: "menu", menu_reason: "ai_vague", reason: "no_match", confidence: 0.8, ai_understanding: "Hỏi chung", ai_provider: "anthropic",
+    });
+  });
+
+  it("AI không chọn được mục, câu dài → chuyển ca như cũ", async () => {
+    setupMenu({ aiEnabled: true });
+    await ask("@Bot TTHC Đảng cách nộp thuế thu nhập cá nhân");
+    expect(zalo.sendMessage).toHaveBeenCalledWith(GROUP, DEFAULT_CONFIG.handoffMessage);
+    expect(store.conversations.get("FAKEMSG00000000000001")).toMatchObject({ outcome: "handoff" });
+  });
+
+  it("AI lỗi với câu ngắn → vẫn chuyển ca (không coi lỗi là chung chung)", async () => {
+    setupMenu({ aiEnabled: true, textMatchEnabled: false }, async () => {
+      throw new Error("boom");
+    });
+    await ask("@Bot TTHC Đảng phần mềm lỗi");
+    expect(store.conversations.get("FAKEMSG00000000000001")).toMatchObject({ outcome: "handoff", reason: "ai_error" });
+  });
+
+  it("tắt menu_enabled → như cũ (câu trống gửi tin hướng dẫn, số đi AI)", async () => {
+    const create = setupMenu({ menuEnabled: false, aiEnabled: true });
+    await ask("@Bot TTHC Đảng", "m1");
+    expect(zalo.sendMessage).toHaveBeenCalledWith(GROUP, "Vui lòng nhắn @Bot TTHC Đảng kèm câu hỏi.");
+    await ask("@Bot TTHC Đảng 3", "m2");
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(store.calls).not.toContain("getMenuSession");
+  });
+
+  it("kho trống → như cũ (tin hướng dẫn)", async () => {
+    setupMenu();
+    store.items = [];
+    await ask("@Bot TTHC Đảng");
+    expect(zalo.sendMessage).toHaveBeenCalledWith(GROUP, "Vui lòng nhắn @Bot TTHC Đảng kèm câu hỏi.");
+  });
+
+  it("admin chọn mục và thứ tự (menu_slugs), câu mở đầu riêng", async () => {
+    setupMenu({ menuSlugs: ["doi-mat-khau", "ky-so"], menuIntro: "Chọn nội dung:" });
+    await ask("@Bot TTHC Đảng");
+    expect(zalo.sendMessage).toHaveBeenCalledWith(
+      GROUP,
+      "Chọn nội dung:\n\n[Tài khoản]\n1. Đổi mật khẩu\n\n[Chữ ký]\n2. Ký số\n\n" +
+        "Nhắn @Bot TTHC Đảng kèm số (ví dụ: @Bot TTHC Đảng 1) để xem hướng dẫn.",
+    );
+    expect(store.menuSessions.get(GROUP)!.slugs).toEqual(["doi-mat-khau", "ky-so"]);
+  });
+
+  it("gửi danh sách lỗi → không lưu danh sách, ghi lỗi", async () => {
+    setup({ ok: false, error: { code: "api_error", description: "fail" } });
+    store.config = { ...store.config, menuEnabled: true };
+    store.items = MENU_KB;
+    await ask("@Bot TTHC Đảng");
+    expect(store.menuSessions.size).toBe(0);
+    expect(store.conversations.get("FAKEMSG00000000000001")).toMatchObject({ outcome: "menu", send_ok: false, error: "api_error: fail" });
+    expect(store.events.get("FAKEMSG00000000000001")).toBe("failed");
+  });
+
+  it("tin ảnh không chú thích vẫn đi đọc ảnh, không gửi danh sách", async () => {
+    setupMenu({ aiEnabled: false });
+    await handleWebhook(post({
+      event_name: "message.image.received",
+      message: {
+        message_id: "img1", message_type: "CHAT_PHOTO",
+        from: { id: "u", display_name: "A" }, chat: { id: GROUP, chat_type: "GROUP" },
+        caption: "@Bot TTHC Đảng", photo_url: "https://x/y.jpg",
+      },
+    }), deps);
+    expect(store.conversations.get("img1")).toMatchObject({ outcome: "ignored", ignore_reason: "image_ai_disabled" });
   });
 });

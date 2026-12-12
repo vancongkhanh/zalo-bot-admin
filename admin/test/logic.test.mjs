@@ -176,6 +176,10 @@ describe("Cài đặt", () => {
       monthly_image_ai_limit: "300",
       image_quota_message: BOT_DEFAULTS.image_quota_message,
       suggestion_warn_confidence: "0.85",
+      menu_enabled: false,
+      menu_intro: BOT_DEFAULTS.menu_intro,
+      menu_slugs: [],
+      menu_ttl_minutes: "10",
       chats: [],
     });
   });
@@ -199,7 +203,40 @@ describe("Cài đặt", () => {
       image_quota_message: BOT_DEFAULTS.image_quota_message,
       suggestion_warn_confidence: 0.85,
       allowed_chat_ids: ["g1", "g2"], chat_labels: { g1: "Nhóm 1" },
+      menu_enabled: false, menu_intro: BOT_DEFAULTS.menu_intro, menu_slugs: [], menu_ttl_minutes: 10,
     });
+  });
+
+  it("danh sách hỗ trợ: đọc, ghi, kiểm tra giới hạn", () => {
+    const f = settingsFromConfig({ menu_enabled: true, menu_intro: "Chọn:", menu_slugs: ["ky-so", "Sai", 3], menu_ttl_minutes: 30 });
+    expect(f).toMatchObject({ menu_enabled: true, menu_intro: "Chọn:", menu_slugs: ["ky-so"], menu_ttl_minutes: "30" });
+    expect(settingsFromConfig({ menu_ttl_minutes: 500 }).menu_ttl_minutes).toBe("10");
+    const base = { ...settingsFromConfig({}), handoff_message: "ok" };
+    const { data } = validateSettings({ ...base, menu_enabled: true, menu_intro: " Mở ", menu_slugs: ["a", "b", "a"], menu_ttl_minutes: "5" });
+    expect(data).toMatchObject({ menu_enabled: true, menu_intro: "Mở", menu_slugs: ["a", "b"], menu_ttl_minutes: 5 });
+    expect(validateSettings({ ...base, menu_intro: " " }).errors.join()).toContain("Câu mở đầu");
+    expect(validateSettings({ ...base, menu_intro: "x".repeat(501) }).errors.join()).toContain("tối đa 500");
+    expect(validateSettings({ ...base, menu_ttl_minutes: "0" }).errors.join()).toContain("Thời gian chờ");
+    expect(validateSettings({ ...base, menu_ttl_minutes: "1.5" }).errors.join()).toContain("Thời gian chờ");
+    const many = Array.from({ length: 51 }, (_, i) => `m${i}`);
+    expect(validateSettings({ ...base, menu_slugs: many }).errors.join()).toContain("tối đa 50 mục");
+  });
+
+  it("xem trước danh sách hỗ trợ giống bot: tự động theo nhóm rồi tiêu đề, hoặc theo thứ tự admin chọn", () => {
+    const kb = new Map([
+      ["b", { title: "Bê", topic: "Hai", status: "approved" }],
+      ["a", { title: "A", topic: "Một", status: "approved" }],
+      ["c", { title: "Cê", status: "approved" }],
+      ["nhap", { title: "Nháp", status: "draft" }],
+    ]);
+    const auto = logic.menuPreview(kb, [], "Mở đầu", "Bot");
+    expect(auto.slugs).toEqual(["c", "b", "a"]);
+    expect(auto.text).toBe(
+      "Mở đầu\n\n1. Cê\n\n[Hai]\n2. Bê\n\n[Một]\n3. A\n\nNhắn @Bot kèm số (ví dụ: @Bot 1) để xem hướng dẫn.",
+    );
+    expect(auto.length).toBe([...auto.text].length);
+    expect(logic.menuPreview(kb, ["a", "nhap", "x", "a", "c"], "M", "Bot").slugs).toEqual(["a", "c"]);
+    expect(logic.menuPreview(new Map(), [], "M", "Bot").slugs).toEqual([]);
   });
 
   it("dịch vụ AI và so khớp chữ: đọc, ghi, từ chối giá trị lạ", () => {
@@ -289,13 +326,17 @@ describe("Thống kê", () => {
     const s = summarizeStats(
       [
         { id: "2026-11-15", data: { questions: 4, answered: 3, handoff: 1, item_hits: { a: 2, b: 1 } } },
-        { id: "2026-11-17", data: { questions: 2, answered: 1, handoff: 1, ai_errors: 1, image_questions: 1, text_matched: 1, item_hits: { b: 2 } } },
+        { id: "2026-11-17", data: { questions: 2, answered: 1, handoff: 1, ai_errors: 1, image_questions: 1, text_matched: 1,
+          menu_shown: 3, menu_picked: 1, item_hits: { b: 2 } } },
       ],
       ["2026-11-15", "2026-11-16", "2026-11-17"],
     );
-    expect(s.totals).toEqual({ questions: 6, answered: 4, handoff: 2, ai_errors: 1, image_questions: 1, text_matched: 1 });
+    expect(s.totals).toEqual({
+      questions: 6, answered: 4, handoff: 2, ai_errors: 1, image_questions: 1, text_matched: 1, menu_shown: 3, menu_picked: 1,
+    });
     expect(s.rows[1]).toEqual({
       day: "2026-11-16", questions: 0, answered: 0, handoff: 0, ai_errors: 0, image_questions: 0, text_matched: 0,
+      menu_shown: 0, menu_picked: 0,
     });
     expect(s.topItems).toEqual([{ slug: "b", count: 3 }, { slug: "a", count: 2 }]);
     expect(s.autoRate).toBeCloseTo(4 / 6);
@@ -397,7 +438,7 @@ describe("bước G: lịch sử hỗ trợ", () => {
   it("Tất cả = các kết quả có gọi tên bot, cộng tin bot không trả lời; không có no_mention", () => {
     const all = historyClauses("all");
     expect(all).toEqual([
-      ["outcome", ["answered", "replied", "handoff", "error", "admin_reply"]], ["ignore_reason", SILENT_REASONS],
+      ["outcome", ["answered", "replied", "handoff", "menu", "error", "admin_reply"]], ["ignore_reason", SILENT_REASONS],
     ]);
     expect(historyClauses("admin")).toEqual([["outcome", ["admin_reply"]]]);
     expect(JSON.stringify(all)).not.toContain("no_mention");
@@ -429,7 +470,12 @@ describe("bước G: lịch sử hỗ trợ", () => {
     expect(historySummary([
       { outcome: "answered", source: "image" }, { outcome: "handoff" }, { outcome: "error" },
       { outcome: "ignored", ignore_reason: "quota" },
-    ])).toEqual({ total: 4, answered: 1, handoff: 1, error: 1, silent: 1, admin: 0, image: 1 });
+    ])).toEqual({ total: 4, answered: 1, handoff: 1, menu: 0, error: 1, silent: 1, admin: 0, image: 1 });
+    expect(historyClauses("menu")).toEqual([["outcome", ["menu"]]]);
+    expect(historyStatus({ outcome: "menu" })).toEqual({ key: "menu", label: "Hiện danh sách", cls: "muted" });
+    expect(historyStatus({ outcome: "menu", send_ok: false }).key).toBe("error");
+    expect(isHistoryRecord({ outcome: "menu" })).toBe(true);
+    expect(logic.matchSourceText({ match_source: "menu", menu_pick: 3 })).toContain("chọn số 3");
   });
 
   it("Bước 6: tin admin gửi hiện với nhãn riêng, tên người được trả lời, tìm được theo tên", () => {

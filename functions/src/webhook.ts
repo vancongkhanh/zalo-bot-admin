@@ -8,10 +8,11 @@ import { AiProvider, BotConfig, QUOTA_WARNING_RATIO, dayKey, monthKey } from "./
 import { matchByText, TextMatch } from "./textMatch";
 import { buildAnswerText, clusterKey, KbItem, planImages, sampleText, unansweredId } from "./kb";
 import { stripMention } from "./mention";
+import { buildMenu, MENU_AI_MAX_WORDS, parseMenuPick, vagueKind, wordCount } from "./menu";
 import { SECRET_HEADER, headerValue, safeEqual } from "./security";
 import { FetchedImage, fetchImage } from "./imageFetch";
 import { AiClient, selectItem, selectItemFromImage, Selection } from "./selector";
-import type { ConversationRecord, HandoffReason, Store } from "./store";
+import type { ConversationRecord, HandoffReason, MenuReason, Store } from "./store";
 import { MAX_TEXT_LENGTH, ZaloClient } from "./zaloClient";
 
 export interface WebhookRequest {
@@ -260,15 +261,20 @@ export async function handleWebhook(
       return OK;
     }
 
+    const flow: AiFlowInput = { deps, config, messageId, chatId, chatType, question, month, sent, baseRecord, startedAt, now };
+
+    // Danh sách hỗ trợ: chọn số, hoặc câu trống/chỉ chào/chung chung (không gọi AI). Không áp dụng cho ảnh.
+    if (!isImage && config.menuEnabled && (await handleMenu(flow))) return OK;
+
     // 8. Bước F: ảnh (chú thích có thể trống). Bước C: chọn mục bằng AI (khi bật và có câu hỏi).
     if (isImage) {
       if (!rawPhotoUrl) logger.warn("Tin ảnh khác mẫu: thiếu photo_url", { message_id: messageId });
       const image = { url: rawPhotoUrl ?? "", storedUrl: photoUrl };
-      await answerWithAi({ deps, config, messageId, chatId, chatType, question, month, sent, baseRecord, startedAt, now, image });
+      await answerWithAi({ ...flow, image });
       return OK;
     }
     if (config.aiEnabled && question) {
-      await answerWithAi({ deps, config, messageId, chatId, chatType, question, month, sent, baseRecord, startedAt, now });
+      await answerWithAi(flow);
       return OK;
     }
 
@@ -358,6 +364,8 @@ interface AiFlowInput {
   now: () => number;
   /** Bước F: tin ảnh. `url` rỗng khi Zalo không gửi photo_url. */
   image?: { url: string; storedUrl: string | null };
+  /** Người dùng chọn số trong danh sách hỗ trợ: mục đã biết, không gọi AI. */
+  menuPick?: { n: number; item: KbItem };
 }
 
 interface ImageInfo {
@@ -486,8 +494,30 @@ async function answerWithAi(input: AiFlowInput): Promise<void> {
   const { deps, config, messageId, chatId, question, month, sent, now } = input;
   const { store, logger } = deps;
   const isImage = !!input.image;
-  const { item, reason, selection, imageInfo, aiFailed, textMatch } = await decide(input);
+  const menuPick = input.menuPick;
+  const { item, reason, selection, imageInfo, aiFailed, textMatch } = menuPick
+    ? ({ item: menuPick.item, reason: null, selection: null } as Decision)
+    : await decide(input);
   const okSel = selection?.ok ? selection : null;
+
+  // AI không chọn được mục mà câu ngắn: coi là chung chung, gửi danh sách thay tin chuyển ca.
+  if (
+    !item &&
+    !isImage &&
+    config.menuEnabled &&
+    (reason === "no_match" || reason === "low_confidence") &&
+    wordCount(question) <= MENU_AI_MAX_WORDS
+  ) {
+    const shown = await showMenu(input, "ai_vague", {
+      matched_slug: null,
+      confidence: okSel ? okSel.confidence : null,
+      ...(okSel ? { ai_understanding: okSel.understanding, nearest_slug: okSel.nearestSlug } : {}),
+      reason,
+      ai_ms: selection?.ms ?? null,
+      ai_provider: selection ? config.aiProvider : null,
+    });
+    if (shown) return;
+  }
 
   // Bước E: ảnh của mục (chỉ mục approved, AI không chọn ảnh).
   const images = item?.images ?? [];
@@ -559,6 +589,7 @@ async function answerWithAi(input: AiFlowInput): Promise<void> {
     ...(imagesSent > 0 ? { photosSent: imagesSent } : {}),
     ...(isImage ? { image: true } : {}),
     ...(textMatch ? { textMatch: true } : {}),
+    ...(menuPick ? { menuPick: true } : {}),
   });
   if (item && result.ok) await store.recordHit(item.slug);
   if (!item && reason) {
@@ -599,6 +630,7 @@ async function answerWithAi(input: AiFlowInput): Promise<void> {
     ai_ms: selection?.ms ?? null,
     ai_provider: selection ? config.aiProvider : null,
     ...(textMatch ? { match_source: "text" as const, text_match_score: textMatch.score } : {}),
+    ...(menuPick ? { match_source: "menu" as const, menu_pick: menuPick.n } : {}),
     send_ok: result.ok,
     ...(images.length > 0
       ? { images_sent: imagesSent, image_errors: imageErrors, images_as_links: imagesAsLinks }
@@ -631,6 +663,83 @@ async function answerWithAi(input: AiFlowInput): Promise<void> {
     ...(isImage ? { source: "image", image_bytes: record.image_bytes, fetch_ms: record.fetch_ms } : {}),
     duration_ms: record.duration_ms,
   });
+}
+
+// ---------- Danh sách hỗ trợ ----------
+
+/**
+ * Tin có số ("@bot 3"): trả lời mục số 3 của danh sách gần nhất trong nhóm nếu còn hạn; hết hạn hoặc số sai
+ * thì gửi lại danh sách. Câu trống/chỉ chào/chung chung: gửi danh sách.
+ * Trả false khi không xử lý (câu thường, hoặc kho chưa có mục nào để liệt kê) để đi luồng cũ.
+ */
+async function handleMenu(input: AiFlowInput): Promise<boolean> {
+  const { deps, chatId, question, now } = input;
+  const pick = parseMenuPick(question);
+  if (pick !== null) {
+    const session = await deps.store.getMenuSession(chatId);
+    const valid = !!session && session.expireAtMs > now();
+    const slug = valid ? session!.slugs[pick - 1] : undefined;
+    const item = slug ? (await deps.store.getApprovedItems()).find((i) => i.slug === slug) : undefined;
+    if (item) {
+      await answerWithAi({ ...input, menuPick: { n: pick, item } });
+      return true;
+    }
+    return showMenu(input, valid ? "pick_invalid" : "pick_expired", { menu_pick: pick });
+  }
+  const kind = vagueKind(question);
+  return kind ? showMenu(input, kind) : false;
+}
+
+/** Gửi danh sách hỗ trợ, lưu cho nhóm, ghi nhật ký. Trả false (không gửi gì) khi kho chưa có mục để liệt kê. */
+async function showMenu(
+  input: AiFlowInput,
+  menuReason: MenuReason,
+  extra: Partial<ConversationRecord> = {},
+): Promise<boolean> {
+  const { deps, config, messageId, chatId, question, month, sent, now } = input;
+  const { store, logger } = deps;
+  const menu = buildMenu(await store.getApprovedItems(), config.menuSlugs, config.menuIntro, config.botMentionName);
+  if (menu.slugs.length === 0) {
+    logger.warn("Không có mục đã duyệt để gửi danh sách hỗ trợ", { message_id: messageId, menu_reason: menuReason });
+    return false;
+  }
+  if (menu.dropped > 0) {
+    logger.warn("Danh sách hỗ trợ quá 2.000 ký tự, đã bỏ bớt mục cuối", { dropped: menu.dropped });
+  }
+  const result = await deps.getZaloClient().sendMessage(chatId, menu.text);
+  if (result.ok) {
+    await store.recordSendSuccess(month);
+    await store.saveMenuSession(chatId, menu.slugs, now() + config.menuTtlMinutes * 60_000);
+    await store.recordMenuShown(dayKey(new Date(now())));
+    await maybeWarnQuota(store, logger, config, month, sent + 1);
+  } else {
+    await store.recordSendError(month);
+    logger.error("Gửi tin thất bại", { message_id: messageId, chat_id: chatId, error: result.error });
+  }
+  const record: ConversationRecord = {
+    ...input.baseRecord,
+    question,
+    reply_text: menu.text,
+    outcome: "menu",
+    ignore_reason: null,
+    error: result.ok ? null : `${result.error.code}: ${result.error.description}`,
+    duration_ms: now() - input.startedAt,
+    ...extra,
+    menu_reason: menuReason,
+    menu_size: menu.slugs.length,
+    send_ok: result.ok,
+  };
+  await store.writeConversation(messageId, record);
+  await store.setEventState(messageId, result.ok ? "done" : "failed");
+  logger.info("Đã gửi danh sách hỗ trợ", {
+    message_id: messageId,
+    chat_id: chatId,
+    menu_reason: menuReason,
+    menu_size: record.menu_size,
+    send_ok: result.ok,
+    duration_ms: record.duration_ms,
+  });
+  return true;
 }
 
 async function maybeWarnQuota(
