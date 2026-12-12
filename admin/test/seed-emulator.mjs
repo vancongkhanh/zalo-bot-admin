@@ -63,11 +63,13 @@ await env.withSecurityRulesDisabled(async (ctx) => {
   });
   await conv("c1", 1, {
     question: "cài chữ ký số thế nào <b>gấp</b>", outcome: "answered", matched_slug: "ky-so", confidence: 0.93,
+    ai_understanding: "Hỏi cách cài chữ ký số", nearest_slug: "ky-so",
     reason: null, ai_ms: 900, send_ok: true, reply_text: "Hướng dẫn mẫu cho \"Cài đặt chữ ký số\".\n\nVideo: https://youtu.be/fake",
     images_sent: 2, image_errors: 0, images_as_links: 1,
   });
   await conv("c2", 3, {
     question: "nộp thuế ở đâu, gọi em 0912 345 678", outcome: "handoff", matched_slug: null, confidence: 0.4,
+    ai_understanding: "⟦Chị Lan⟧ hỏi nơi nộp thuế, để lại số ⟦0912 345 678⟧", nearest_slug: "cau-hinh-chu-ky",
     reason: "no_match", ai_ms: 800, send_ok: true, reply_text: "Câu hỏi của anh/chị đã được ghi nhận, chuyên viên sẽ hỗ trợ sớm.",
     display_name: "Chị Lan", chat_id: "nhom-gia-2",
   });

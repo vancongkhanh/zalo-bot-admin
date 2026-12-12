@@ -1,7 +1,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { describe, expect, it, vi } from "vitest";
 import { buildAnswerText, clusterKey, KbItem, planImages, toKbItem, unansweredId } from "../src/kb";
-import { AiClient, buildRequest, parseSelection, selectItem } from "../src/selector";
+import { AiClient, buildRequest, parseSelection, parseUnderstanding, selectItem } from "../src/selector";
 
 const ITEMS: KbItem[] = [
   { slug: "ky-so", title: "Ký số", questions: ["ký số thế nào", "ky so"], answer: "Vào mục Ký số.", links: [] },
@@ -196,5 +196,45 @@ describe("kb: ảnh (bước E)", () => {
     expect(r.text.endsWith("Ảnh 5: https://x.test/5.jpg")).toBe(true);
     const r2 = buildAnswerText({ ...item, answer: "x".repeat(1985) }, 2000, links);
     expect(r2).toMatchObject({ droppedImageLinks: 2, droppedLinks: 1, text: "x".repeat(1985) });
+  });
+});
+
+describe("hieu_la, muc_gan_nhat (chỉ để quản trị xem)", () => {
+  const slugs = new Set(ITEMS.map((i) => i.slug));
+
+  it("lược đồ bắt buộc hai trường, đặt sau slug/confidence; lời nhắc dặn bọc thông tin cá nhân", () => {
+    const req = buildRequest("hỏi", ITEMS, "m");
+    const schema = req.output_config?.format?.schema as { required: string[]; properties: Record<string, unknown> };
+    expect(schema.required).toEqual(["slug", "confidence", "hieu_la", "muc_gan_nhat"]);
+    expect(Object.keys(schema.properties)).toEqual(["slug", "confidence", "hieu_la", "muc_gan_nhat"]);
+    expect(JSON.stringify(schema.properties.muc_gan_nhat)).toContain('"enum":["ky-so","loi-thieu-quyen"]');
+    const system = JSON.stringify(req.system);
+    expect(system).toContain("hieu_la");
+    expect(system).toContain("⟦");
+  });
+
+  it.each([
+    ['{"hieu_la":"  Hỏi cách\\nký số  ","muc_gan_nhat":"ky-so"}', { understanding: "Hỏi cách ký số", nearestSlug: "ky-so" }],
+    ['{"hieu_la":"","muc_gan_nhat":null}', { understanding: null, nearestSlug: null }],
+    ['{"hieu_la":5,"muc_gan_nhat":"mat-khau"}', { understanding: null, nearestSlug: null }],
+    ['{"slug":null}', { understanding: null, nearestSlug: null }],
+    ["không phải JSON", { understanding: null, nearestSlug: null }],
+  ])("parse %s", (text, out) => expect(parseUnderstanding(text, slugs)).toEqual(out));
+
+  it("hieu_la tối đa 200 ký tự; cắt giữa ⟦…⟧ thì đóng lại", () => {
+    const r = parseUnderstanding(JSON.stringify({ hieu_la: `${"a".repeat(190)} ⟦Nguyễn Văn An⟧`, muc_gan_nhat: null }), slugs);
+    expect(Array.from(r.understanding!).length).toBe(201);
+    expect(r.understanding!.endsWith("⟧")).toBe(true);
+  });
+
+  it("selectItem trả kèm hai trường; thiếu hay sai không làm hỏng lựa chọn", async () => {
+    const ok = client(async () => fakeMessage('{"slug":null,"confidence":0.6,"hieu_la":"Thông báo cả nhóm","muc_gan_nhat":"ky-so"}'));
+    expect(await selectItem("x", ITEMS, { client: ok.client, model: "m", timeoutMs: 1000 })).toMatchObject({
+      ok: true, slug: null, confidence: 0.6, understanding: "Thông báo cả nhóm", nearestSlug: "ky-so",
+    });
+    const bad = client(async () => fakeMessage('{"slug":"ky-so","confidence":0.9,"muc_gan_nhat":"khong-co"}'));
+    expect(await selectItem("x", ITEMS, { client: bad.client, model: "m", timeoutMs: 1000 })).toMatchObject({
+      ok: true, slug: "ky-so", confidence: 0.9, understanding: null, nearestSlug: null,
+    });
   });
 });

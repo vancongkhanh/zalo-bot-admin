@@ -748,3 +748,32 @@ describe("Thống kê: lọc khoảng ngày", () => {
     expect(statsDayLabel("2026-11-05", true)).toBe("05/11/2026");
   });
 });
+
+describe("Lịch sử: Bot hiểu là, Mục gần nhất, nghĩa của độ tin cậy", () => {
+  const { confidenceLabel, nearestSlugToShow, filterHistory, maskPii } = logic;
+
+  it("độ tin cậy kèm nghĩa theo lý do", () => {
+    expect(confidenceLabel({ confidence: 0.93, matched_slug: "ky-so", reason: null }))
+      .toEqual({ short: "độ tin cậy 0.93", long: "0.93" });
+    expect(confidenceLabel({ confidence: 0.6, matched_slug: null, reason: "no_match" }))
+      .toEqual({ short: "chắc 0.60 là kho không có", long: "0.60: mức chắc rằng kho không có mục phù hợp" });
+    expect(confidenceLabel({ confidence: 0.55, matched_slug: null, reason: "low_confidence" }).short)
+      .toBe("độ tin cậy 0.55, dưới ngưỡng");
+    expect(confidenceLabel({ confidence: null })).toBeNull();
+    expect(confidenceLabel({})).toBeNull();
+  });
+
+  it("mục gần nhất chỉ hiện khi khác mục đã trả lời", () => {
+    expect(nearestSlugToShow({ matched_slug: "ky-so", nearest_slug: "ky-so" })).toBeNull();
+    expect(nearestSlugToShow({ matched_slug: null, nearest_slug: "ky-so" })).toBe("ky-so");
+    expect(nearestSlugToShow({ matched_slug: null, nearest_slug: null })).toBeNull();
+    expect(nearestSlugToShow({ matched_slug: null })).toBeNull();
+  });
+
+  it("ô tìm tìm cả trong Bot hiểu là, nhưng không lộ phần đã ẩn", () => {
+    const rows = [{ id: "a", question: "x", ai_understanding: "Thông báo gửi cả nhóm, gọi ⟦Nguyễn An⟧" }];
+    expect(filterHistory(rows, "thong bao")).toHaveLength(1);
+    expect(filterHistory(rows, "nguyen an")).toHaveLength(0);
+    expect(maskPii("hỏi ⟦Nguyễn An⟧")).toBe("hỏi [đã ẩn]");
+  });
+});

@@ -565,6 +565,7 @@ async function answerWithAi(input: AiFlowInput): Promise<void> {
     duration_ms: now() - input.startedAt,
     matched_slug: item?.slug ?? null,
     confidence: okSel ? okSel.confidence : null,
+    ...(okSel ? { ai_understanding: okSel.understanding, nearest_slug: okSel.nearestSlug } : {}),
     reason,
     ai_ms: selection?.ms ?? null,
     send_ok: result.ok,

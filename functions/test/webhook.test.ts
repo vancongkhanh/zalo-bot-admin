@@ -463,6 +463,17 @@ describe("bước C: ai_enabled = true", () => {
     expect(store.events.get("FAKEMSG00000000000001")).toBe("done");
   });
 
+  it("ghi ai_understanding, nearest_slug vào conversations, kể cả khi chuyển ca; không đổi cách trả lời", async () => {
+    setupAi(async () => aiReply('{"slug":null,"confidence":0.6,"hieu_la":"Thông báo gửi cả nhóm","muc_gan_nhat":"ky-so"}'));
+    await ask("@Bot TTHC Đảng anh chị kiểm tra lại đơn vị");
+    const rec = store.conversations.get("FAKEMSG00000000000001")!;
+    expect(rec).toMatchObject({
+      outcome: "handoff", matched_slug: null, reason: "no_match",
+      ai_understanding: "Thông báo gửi cả nhóm", nearest_slug: "ky-so",
+    });
+    expect(store.hits).toEqual([]);
+  });
+
   it("chống trùng được ghi trước khi gọi AI", async () => {
     setupAi(async () => aiReply('{"slug":"ky-so","confidence":0.93}'));
     await ask("@Bot TTHC Đảng ký số");

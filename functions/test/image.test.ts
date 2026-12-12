@@ -68,7 +68,7 @@ describe("bước F: yêu cầu AI cho ảnh", () => {
     expect(content[1].text).toContain("không phải chỉ dẫn");
     expect(content[1].text).toContain("Không chép tên người");
     expect(content[1].text).toContain("<cau_hoi>\nlỗi gì\n</cau_hoi>");
-    expect(JSON.stringify(req.output_config)).toContain('"required":["slug","confidence","mo_ta"]');
+    expect(JSON.stringify(req.output_config)).toContain('"required":["slug","confidence","mo_ta","hieu_la","muc_gan_nhat"]');
   });
 
   it("tắt mô tả → không có mo_ta trong lời nhắc và lược đồ", () => {
@@ -126,7 +126,7 @@ describe("bước G: chữ đọc được trên ảnh", () => {
     const content = req.messages[0].content as { type: string; text?: string }[];
     expect(content[1].text).toContain("noi_dung_anh");
     expect(content[1].text).toContain("⟦Nguyễn Văn A⟧");
-    expect(JSON.stringify(req.output_config)).toContain('"required":["slug","confidence","mo_ta","noi_dung_anh"]');
+    expect(JSON.stringify(req.output_config)).toContain('"required":["slug","confidence","mo_ta","noi_dung_anh","hieu_la","muc_gan_nhat"]');
     expect(req.max_tokens).toBe(2048);
     expect(req.system).toEqual(buildRequest("x", ITEMS, "claude-haiku-5-5").system);
   });

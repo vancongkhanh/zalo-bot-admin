@@ -38,6 +38,10 @@ export interface ConversationRecord {
   matched_slug?: string | null;
   confidence?: number | null;
   reason?: HandoffReason | null;
+  /** AI tóm tắt người dùng muốn gì (thông tin cá nhân bọc ⟦…⟧). Chỉ có khi AI trả lời hợp lệ. */
+  ai_understanding?: string | null;
+  /** Mục gần nhất AI thấy, kể cả khi chuyển ca. Chỉ để quản trị xem. */
+  nearest_slug?: string | null;
   ai_ms?: number | null;
   /** Kết quả gửi khi outcome là answered/handoff mà gửi lỗi. */
   send_ok?: boolean;
