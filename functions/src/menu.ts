@@ -72,11 +72,10 @@ export function wordCount(question: string): number {
   return key ? key.split(" ").length : 0;
 }
 
-/** Số mục tối đa có thể chọn (cũng là số tối đa trong menu). */
-export const MAX_MENU_ITEMS = 50;
-/** Admin chưa chọn mục: lấy mọi mục đã duyệt, tối đa từng này. */
-export const MENU_AUTO_MAX = 20;
-export const MENU_TITLE_MAX_CHARS = 80;
+/** Số mục tối đa trong danh sách (người dùng chọn bằng số 1-2 chữ số). */
+export const MAX_MENU_ITEMS = 99;
+/** Danh sách dài thì chia nhiều tin (mỗi tin ≤ 2.000 ký tự), tối đa từng này tin; mục sau đó bị bỏ. */
+export const MAX_MENU_MESSAGES = 5;
 
 const PICK_PREFIX = new Set(["chon", "so", "muc", "xem", "cau", "lua", "lay"]);
 const PICK_SUFFIX = new Set(["a", "ah", "ak", "nhe", "nha", "voi", "giup", "di"]);
@@ -95,30 +94,27 @@ export function parseMenuPick(question: string): number | null {
 
 const chars = (s: string) => Array.from(s);
 
-function shortTitle(title: string): string {
-  const t = title.replace(/\s+/g, " ").trim();
-  const c = chars(t);
-  return c.length <= MENU_TITLE_MAX_CHARS ? t : `${c.slice(0, MENU_TITLE_MAX_CHARS - 1).join("").trimEnd()}…`;
+/** Tiêu đề đầy đủ trên một dòng (gộp khoảng trắng, xuống dòng); Zalo tự xuống hàng khi dài. */
+function fullTitle(title: string): string {
+  return title.replace(/\s+/g, " ").trim();
 }
 
-/** Mục đưa vào menu: theo thứ tự admin chọn (bỏ mục không còn duyệt); chưa chọn thì theo chủ đề rồi tiêu đề. */
+/**
+ * Mục đưa vào danh sách: theo thứ tự admin chọn (bỏ mục không còn duyệt, mục trùng);
+ * admin chưa chọn thì mọi mục đã duyệt, mới tạo trước (thiếu ngày tạo xếp cuối), cùng lúc thì theo tiêu đề.
+ */
 export function menuItems(items: KbItem[], slugs: string[]): KbItem[] {
   if (slugs.length > 0) {
     const bySlug = new Map(items.map((i) => [i.slug, i]));
     const seen = new Set<string>();
-    return slugs
-      .filter((s) => !seen.has(s) && seen.add(s) && bySlug.has(s))
-      .map((s) => bySlug.get(s)!)
-      .slice(0, MAX_MENU_ITEMS);
+    return slugs.filter((s) => !seen.has(s) && seen.add(s) && bySlug.has(s)).map((s) => bySlug.get(s)!);
   }
-  return [...items]
-    .sort(
-      (a, b) =>
-        (a.topic ?? "").localeCompare(b.topic ?? "", "vi") ||
-        a.title.localeCompare(b.title, "vi") ||
-        a.slug.localeCompare(b.slug),
-    )
-    .slice(0, MENU_AUTO_MAX);
+  return [...items].sort(
+    (a, b) =>
+      (b.createdAtMs ?? -Infinity) - (a.createdAtMs ?? -Infinity) ||
+      a.title.localeCompare(b.title, "vi") ||
+      a.slug.localeCompare(b.slug),
+  );
 }
 
 export function menuFooter(botName: string): string {
@@ -126,39 +122,62 @@ export function menuFooter(botName: string): string {
 }
 
 export interface Menu {
-  text: string;
+  /** Các tin gửi theo thứ tự; số thứ tự mục nối tiếp qua các tin. */
+  texts: string[];
   /** slugs[i] là mục số i + 1. */
   slugs: string[];
-  /** Số mục bị bỏ vì tin quá 2.000 ký tự. */
+  /** Số mục bị bỏ (quá MAX_MENU_ITEMS hoặc MAX_MENU_MESSAGES tin). */
   dropped: number;
 }
 
 /**
- * Một tin: câu mở đầu, các mục đánh số 1..N (dòng "[Chủ đề]" mỗi khi chủ đề đổi), dòng hướng dẫn chọn số.
- * Quá `max` ký tự thì bỏ bớt mục cuối.
+ * Câu mở đầu (tin đầu), các mục đánh số 1..N, dòng hướng dẫn chọn số (tin cuối).
+ * Admin chọn mục thì thêm dòng "[Chủ đề]" mỗi khi chủ đề đổi (và ở đầu mỗi tin); danh sách tự động
+ * xếp theo ngày tạo nên không nhóm. Quá `max` ký tự thì chia nhiều tin.
  */
 export function buildMenu(items: KbItem[], slugs: string[], intro: string, botName: string, max = MAX_TEXT_LENGTH): Menu {
-  const chosen = menuItems(items, slugs);
+  const all = menuItems(items, slugs);
+  const chosen = all.slice(0, MAX_MENU_ITEMS);
+  const grouped = slugs.length > 0;
+  const introText = intro.trim();
   const footer = menuFooter(botName);
-  const compose = (n: number) => {
-    const lines: string[] = [];
-    let topic: string | null = null;
-    chosen.slice(0, n).forEach((item, i) => {
-      const t = (item.topic ?? "").trim();
-      if (t && t !== topic) {
-        if (lines.length) lines.push("");
-        lines.push(`[${t}]`);
+  const len = (s: string) => chars(s).length;
+  // Chừa chỗ cho câu mở đầu (tin đầu) và dòng hướng dẫn (có thể là tin cuối) trong mọi tin.
+  const reserve = (first: boolean) => (first && introText ? len(introText) + 2 : 0) + len(footer) + 2;
+
+  const bodies: string[][] = [];
+  let lines: string[] = [];
+  let topic: string | null = null;
+  let count = 0;
+  for (let i = 0; i < chosen.length; i++) {
+    const item = chosen[i];
+    const t = grouped ? (item.topic ?? "").trim() : "";
+    const entry = (fresh: boolean) => {
+      const out: string[] = [];
+      if (t && (fresh || t !== topic)) {
+        if (!fresh) out.push("");
+        out.push(`[${t}]`);
       }
-      topic = t;
-      lines.push(`${i + 1}. ${shortTitle(item.title)}`);
-    });
-    return [intro.trim(), lines.join("\n"), footer].filter(Boolean).join("\n\n");
-  };
-  for (let n = chosen.length; n >= 1; n--) {
-    const text = compose(n);
-    if (chars(text).length <= max) {
-      return { text, slugs: chosen.slice(0, n).map((i) => i.slug), dropped: chosen.length - n };
+      out.push(`${i + 1}. ${fullTitle(item.title)}`);
+      return out;
+    };
+    const fresh = lines.length === 0;
+    const next = [...lines, ...entry(fresh)];
+    if (len(next.join("\n")) + reserve(bodies.length === 0) <= max) {
+      lines = next;
+    } else {
+      if (fresh || bodies.length + 1 >= MAX_MENU_MESSAGES) break;
+      bodies.push(lines);
+      lines = entry(true);
+      if (len(lines.join("\n")) + reserve(false) > max) break;
     }
+    topic = t;
+    count = i + 1;
   }
-  return { text: "", slugs: [], dropped: chosen.length };
+  if (lines.length) bodies.push(lines);
+  if (count === 0) return { texts: [], slugs: [], dropped: all.length };
+  const texts = bodies.map((b, k) =>
+    [k === 0 ? introText : "", b.join("\n"), k === bodies.length - 1 ? footer : ""].filter(Boolean).join("\n\n"),
+  );
+  return { texts, slugs: chosen.slice(0, count).map((i) => i.slug), dropped: all.length - count };
 }

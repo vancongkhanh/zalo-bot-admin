@@ -22,6 +22,8 @@ export interface KbItem {
   title: string;
   /** Chủ đề (nhóm) của mục; dùng để nhóm danh sách hỗ trợ. Thiếu hoặc trống = không nhóm. */
   topic?: string;
+  /** Thời điểm tạo mục (ms), từ `created_at`; dùng để xếp danh sách hỗ trợ mới → cũ. */
+  createdAtMs?: number;
   questions: string[];
   answer: string;
   links: KbLink[];
@@ -62,7 +64,18 @@ export function toKbItem(slug: string, data: Record<string, unknown>): KbItem | 
         .slice(0, MAX_ITEM_IMAGES)
     : [];
   const topic = typeof data.topic === "string" ? data.topic.trim() : "";
-  return { slug, title, ...(topic ? { topic } : {}), questions, answer, links, images };
+  const created = data.created_at as { toMillis?: () => number } | null | undefined;
+  const createdAtMs = typeof created?.toMillis === "function" ? created.toMillis() : undefined;
+  return {
+    slug,
+    title,
+    ...(topic ? { topic } : {}),
+    ...(typeof createdAtMs === "number" && Number.isFinite(createdAtMs) ? { createdAtMs } : {}),
+    questions,
+    answer,
+    links,
+    images,
+  };
 }
 
 const charLen = (s: string) => Array.from(s).length;

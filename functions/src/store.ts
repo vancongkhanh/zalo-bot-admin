@@ -76,6 +76,8 @@ export interface ConversationRecord {
   menu_reason?: MenuReason;
   /** Số mục trong danh sách đã gửi. */
   menu_size?: number;
+  /** Số tin của danh sách (danh sách dài chia nhiều tin ≤ 2.000 ký tự). */
+  menu_messages?: number;
   /** Số người dùng chọn (khi trả lời theo danh sách, hoặc khi số đó hết hạn/không hợp lệ). */
   menu_pick?: number;
 }

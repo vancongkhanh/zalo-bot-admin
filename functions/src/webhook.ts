@@ -704,22 +704,30 @@ async function showMenu(
     return false;
   }
   if (menu.dropped > 0) {
-    logger.warn("Danh sách hỗ trợ quá 2.000 ký tự, đã bỏ bớt mục cuối", { dropped: menu.dropped });
+    logger.warn("Danh sách hỗ trợ quá dài, đã bỏ bớt mục cũ nhất", { dropped: menu.dropped });
   }
-  const result = await deps.getZaloClient().sendMessage(chatId, menu.text);
-  if (result.ok) {
+  // Danh sách dài: gửi lần lượt từng tin; một tin lỗi thì dừng, không lưu danh sách.
+  const zalo = deps.getZaloClient();
+  let result: Awaited<ReturnType<ZaloClient["sendMessage"]>> = { ok: true, result: null };
+  let sentCount = 0;
+  for (const text of menu.texts) {
+    result = await zalo.sendMessage(chatId, text);
+    if (!result.ok) break;
     await store.recordSendSuccess(month);
+    sentCount++;
+  }
+  if (result.ok) {
     await store.saveMenuSession(chatId, menu.slugs, now() + config.menuTtlMinutes * 60_000);
     await store.recordMenuShown(dayKey(new Date(now())));
-    await maybeWarnQuota(store, logger, config, month, sent + 1);
   } else {
     await store.recordSendError(month);
     logger.error("Gửi tin thất bại", { message_id: messageId, chat_id: chatId, error: result.error });
   }
+  if (sentCount > 0) await maybeWarnQuota(store, logger, config, month, sent + sentCount);
   const record: ConversationRecord = {
     ...input.baseRecord,
     question,
-    reply_text: menu.text,
+    reply_text: menu.texts.join("\n\n"),
     outcome: "menu",
     ignore_reason: null,
     error: result.ok ? null : `${result.error.code}: ${result.error.description}`,
@@ -727,6 +735,7 @@ async function showMenu(
     ...extra,
     menu_reason: menuReason,
     menu_size: menu.slugs.length,
+    menu_messages: menu.texts.length,
     send_ok: result.ok,
   };
   await store.writeConversation(messageId, record);

@@ -222,22 +222,33 @@ describe("Cài đặt", () => {
     expect(validateSettings({ ...base, menu_slugs: many }).errors.join()).toContain("tối đa 50 mục");
   });
 
-  it("xem trước danh sách hỗ trợ giống bot: tự động theo nhóm rồi tiêu đề, hoặc theo thứ tự admin chọn", () => {
+  it("xem trước danh sách hỗ trợ giống bot: tự động mới → cũ không nhóm; admin chọn thì nhóm; dài thì chia tin", () => {
+    const ts = (ms) => ({ toMillis: () => ms });
     const kb = new Map([
-      ["b", { title: "Bê", topic: "Hai", status: "approved" }],
-      ["a", { title: "A", topic: "Một", status: "approved" }],
+      ["b", { title: "Bê", topic: "Hai", status: "approved", created_at: ts(2) }],
+      ["a", { title: "A", topic: "Một", status: "approved", created_at: ts(3) }],
       ["c", { title: "Cê", status: "approved" }],
-      ["nhap", { title: "Nháp", status: "draft" }],
+      ["nhap", { title: "Nháp", status: "draft", created_at: ts(9) }],
     ]);
     const auto = logic.menuPreview(kb, [], "Mở đầu", "Bot");
-    expect(auto.slugs).toEqual(["c", "b", "a"]);
-    expect(auto.text).toBe(
-      "Mở đầu\n\n1. Cê\n\n[Hai]\n2. Bê\n\n[Một]\n3. A\n\nNhắn @Bot kèm số (ví dụ: @Bot 1) để xem hướng dẫn.",
+    expect(auto.slugs).toEqual(["a", "b", "c"]);
+    expect(auto.texts).toEqual(["Mở đầu\n\n1. A\n2. Bê\n3. Cê\n\nNhắn @Bot kèm số (ví dụ: @Bot 1) để xem hướng dẫn."]);
+    expect(logic.menuPreview(kb, ["c", "b", "a", "nhap", "x", "a"], "M", "Bot").texts[0]).toBe(
+      "M\n\n1. Cê\n\n[Hai]\n2. Bê\n\n[Một]\n3. A\n\nNhắn @Bot kèm số (ví dụ: @Bot 1) để xem hướng dẫn.",
     );
-    expect(auto.length).toBe([...auto.text].length);
-    expect(logic.menuPreview(kb, ["a", "nhap", "x", "a", "c"], "M", "Bot").slugs).toEqual(["a", "c"]);
-    expect(logic.menuPreview(new Map(), [], "M", "Bot").slugs).toEqual([]);
+    const split = logic.menuPreview(kb, [], "Mở đầu", "Bot", 70);
+    expect(split.slugs).toEqual(["a", "b", "c"]);
+    expect(split.texts.length).toBeGreaterThan(1);
+    for (const t of split.texts) expect([...t].length).toBeLessThanOrEqual(70);
+    const many = new Map(Array.from({ length: 30 }, (_, i) => [`m${i}`, { title: `M${i}`, status: "approved", created_at: ts(i) }]));
+    const all = logic.menuPreview(many, [], "x", "Bot");
+    expect(all.slugs).toHaveLength(30);
+    expect(all.slugs[0]).toBe("m29");
+    expect(logic.menuPreview(new Map(), [], "M", "Bot")).toEqual({ texts: [], slugs: [], dropped: 0 });
+    const long = logic.menuPreview(new Map([["l", { title: "ạ".repeat(200), status: "approved" }]]), [], "", "Bot");
+    expect(long.texts[0].split("\n")[0]).toBe(`1. ${"ạ".repeat(200)}`);
   });
+
 
   it("dịch vụ AI và so khớp chữ: đọc, ghi, từ chối giá trị lạ", () => {
     expect(settingsFromConfig({ ai_provider: "gemini" }).ai_provider).toBe("gemini");

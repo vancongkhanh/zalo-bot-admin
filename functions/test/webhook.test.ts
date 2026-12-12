@@ -1170,12 +1170,13 @@ describe("dịch vụ AI và so khớp chữ dự phòng", () => {
 // ---------- Danh sách hỗ trợ ----------
 
 const MENU_KB: KbItem[] = [
-  { slug: "ky-so", title: "Ký số", topic: "Chữ ký", questions: ["ký số thế nào"], answer: "Vào mục Ký số, chọn chứng thư.", links: [] },
-  { slug: "doi-mat-khau", title: "Đổi mật khẩu", topic: "Tài khoản", questions: ["đổi mật khẩu"], answer: "Vào Hồ sơ > Đổi mật khẩu.", links: [] },
-  { slug: "cau-hinh-chu-ky", title: "Cấu hình chữ ký", topic: "Chữ ký", questions: ["cấu hình chữ ký"], answer: "Vào Cấu hình > Chữ ký.", links: [] },
+  { slug: "ky-so", title: "Ký số", topic: "Chữ ký", createdAtMs: 2, questions: ["ký số thế nào"], answer: "Vào mục Ký số, chọn chứng thư.", links: [] },
+  { slug: "doi-mat-khau", title: "Đổi mật khẩu", topic: "Tài khoản", createdAtMs: 1, questions: ["đổi mật khẩu"], answer: "Vào Hồ sơ > Đổi mật khẩu.", links: [] },
+  { slug: "cau-hinh-chu-ky", title: "Cấu hình chữ ký", topic: "Chữ ký", createdAtMs: 3, questions: ["cấu hình chữ ký"], answer: "Vào Cấu hình > Chữ ký.", links: [] },
 ];
+// Tự động: mới tạo trước, không nhóm theo chủ đề.
 const MENU_TEXT =
-  "Bot có thể hỗ trợ anh/chị các nội dung sau:\n\n[Chữ ký]\n1. Cấu hình chữ ký\n2. Ký số\n\n[Tài khoản]\n3. Đổi mật khẩu\n\n" +
+  "Bot có thể hỗ trợ anh/chị các nội dung sau:\n\n1. Cấu hình chữ ký\n2. Ký số\n3. Đổi mật khẩu\n\n" +
   "Nhắn @Bot TTHC Đảng kèm số (ví dụ: @Bot TTHC Đảng 1) để xem hướng dẫn.";
 
 function setupMenu(cfg: Partial<BotConfig> = {}, aiImpl?: () => Promise<Anthropic.Message>) {
@@ -1188,7 +1189,7 @@ function setupMenu(cfg: Partial<BotConfig> = {}, aiImpl?: () => Promise<Anthropi
 }
 
 describe("danh sách hỗ trợ", () => {
-  it("chỉ @bot → gửi danh sách nhóm theo chủ đề, lưu cho nhóm 10 phút, không gọi AI", async () => {
+  it("chỉ @bot → gửi danh sách mới → cũ, lưu cho nhóm 10 phút, không gọi AI", async () => {
     const create = setupMenu({ aiEnabled: true });
     await ask("@Bot TTHC Đảng");
     expect(zalo.sendMessage).toHaveBeenCalledWith(GROUP, MENU_TEXT);
@@ -1198,7 +1199,7 @@ describe("danh sách hỗ trợ", () => {
     expect(s.expireAtMs).toBeGreaterThan(NOW + 10 * 60_000 - 1000);
     expect(s.expireAtMs).toBeLessThan(NOW + 10 * 60_000 + 1000);
     expect(store.conversations.get("FAKEMSG00000000000001")).toMatchObject({
-      outcome: "menu", menu_reason: "empty", menu_size: 3, send_ok: true, reply_text: MENU_TEXT,
+      outcome: "menu", menu_reason: "empty", menu_size: 3, menu_messages: 1, send_ok: true, reply_text: MENU_TEXT,
     });
     expect(store.menuShown).toEqual(["2026-11-16"]);
     expect(store.daily).toEqual([]);
@@ -1320,6 +1321,26 @@ describe("danh sách hỗ trợ", () => {
         "Nhắn @Bot TTHC Đảng kèm số (ví dụ: @Bot TTHC Đảng 1) để xem hướng dẫn.",
     );
     expect(store.menuSessions.get(GROUP)!.slugs).toEqual(["doi-mat-khau", "ky-so"]);
+  });
+
+  it("hiện tất cả mục; danh sách dài chia nhiều tin, số nối tiếp, chọn được mục ở tin sau", async () => {
+    setupMenu();
+    store.items = Array.from({ length: 40 }, (_, i) => ({
+      slug: `muc-${i + 1}`, title: `Hướng dẫn thủ tục số ${i + 1} ${"x".repeat(60)}`, createdAtMs: i,
+      questions: [], answer: `Trả lời ${i + 1}`, links: [],
+    }));
+    await ask("@Bot TTHC Đảng", "m1");
+    const texts = zalo.sendMessage.mock.calls.map((c) => c[1]);
+    expect(texts.length).toBeGreaterThan(1);
+    for (const t of texts) expect(Array.from(t).length).toBeLessThanOrEqual(2000);
+    expect(texts[0]).toMatch(/^Bot có thể hỗ trợ/);
+    expect(texts.at(-1)).toMatch(/để xem hướng dẫn\.$/);
+    expect(texts.join("\n")).toContain("40. Hướng dẫn thủ tục số 1 ");
+    expect(store.menuSessions.get(GROUP)!.slugs).toHaveLength(40);
+    expect(store.usage.get("2026-11")?.messages_sent).toBe(texts.length);
+    expect(store.conversations.get("m1")).toMatchObject({ menu_size: 40, menu_messages: texts.length });
+    await ask("@Bot TTHC Đảng 40", "m2");
+    expect(zalo.sendMessage).toHaveBeenLastCalledWith(GROUP, "Trả lời 1");
   });
 
   it("gửi danh sách lỗi → không lưu danh sách, ghi lỗi", async () => {

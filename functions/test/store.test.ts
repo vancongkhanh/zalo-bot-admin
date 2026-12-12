@@ -358,10 +358,11 @@ describe("danh sách hỗ trợ", () => {
     expect(db.docs.get("stats_daily/2026-11-16")).toMatchObject({ menu_shown: 2, menu_picked: 1, answered: 1, questions: 1 });
   });
 
-  it("toKbItem đọc topic", async () => {
-    db.docs.set("kb_items/a", { title: "A", topic: " Chữ ký ", answer: "x", status: "approved" });
+  it("toKbItem đọc topic, created_at", async () => {
+    db.docs.set("kb_items/a", { title: "A", topic: " Chữ ký ", answer: "x", status: "approved", created_at: { toMillis: () => 123 } });
     db.docs.set("kb_items/b", { title: "B", answer: "y", status: "approved" });
     const items = await store.getApprovedItems();
     expect(items.map((i) => i.topic)).toEqual(["Chữ ký", undefined]);
+    expect(items.map((i) => i.createdAtMs)).toEqual([123, undefined]);
   });
 });
